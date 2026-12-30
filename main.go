@@ -113,6 +113,10 @@ func run(name, dir, listen, reach, page, web, proxy, dns, inbox string, window b
 	if err != nil {
 		return false, err
 	}
+	if sp := store.get().Port; sp != 0 { // the owner can set this in the app; it takes effect on the next start
+		host, _, _ := net.SplitHostPort(listen)
+		listen = net.JoinHostPort(host, fmt.Sprint(sp))
+	}
 	l, err := net.Listen("tcp", listen)
 	if err != nil {
 		return false, Problem(fmt.Sprintf("The worm can't surface. Another program may be using the same port. Details: %v", err))

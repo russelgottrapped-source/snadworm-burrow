@@ -276,6 +276,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflo
           <p class="soft">You can enter up to four with commas between them, such as a home address and a web name for when you're away.</p>
           <button>Update address</button>
         </form>
+        <form id="portForm">
+          <h2 style="margin-top:20px">Connection port</h2>
+          <p>Devices connect to this Thumper on port <b id="activePort"></b>.</p>
+          <label>New port <input id="port" type="number" min="1" max="65535" autocomplete="off"></label>
+          <p class="soft">Burrow restarts to use it, and the address above changes to the new port.</p>
+          <button>Save port</button>
+        </form>
       </section>
       <section>
         <h2>Leave or stop</h2>
@@ -456,6 +463,8 @@ function draw(s) {
   if (document.activeElement !== $('name')) $('name').value = s.name
   $('name').disabled = $('rename').disabled = !!s.network
   $('reach').textContent = (s.reach || []).join(' or ') || 'no address'
+  $('activePort').textContent = s.port || ''
+  if (document.activeElement !== $('port')) $('port').value = s.port || ''
   last = s.thumper && !s.network?.members.some(m => m.thumper && m.key !== s.key)
   $('leave').textContent = last ? 'End this network' : 'Leave this network'
 }
@@ -753,6 +762,11 @@ submit('reachForm', async () => {
   await call('thumper', { address: $('newReach').value.trim() })
   $('newReach').value = ''
   return 'Address updated.'
+})
+submit('portForm', async () => {
+  await call('port', { port: +$('port').value })
+  signedOut()
+  return 'Port saved. Burrow is restarting \u2014 sign in again in a moment.'
 })
 click('recovery', async () => {
   const owner = ownerCode('Make a recovery file for this Thumper?')

@@ -62,6 +62,7 @@ type request struct {
 	Container                                Container
 	Names                                    []string
 	Days                                     int
+	Port                                     int
 }
 
 type check struct {
@@ -212,6 +213,12 @@ func (p *Page) do(ctx context.Context, path, token string, in request) (any, err
 		}
 		w.broadcast()
 		return map[string]string{"code": code}, nil
+	case "/port":
+		if err := w.setPort(in.Port); err != nil {
+			return nil, err
+		}
+		time.AfterFunc(300*time.Millisecond, p.again)
+		return nil, nil
 	case "/open":
 		return nil, w.allowJoining(in.Yes)
 	case "/join":
@@ -378,7 +385,7 @@ func (p *Page) state() any {
 		"startup": startsUp(), "browsers": s.Trusted != "" && s.Trusted == thumb(s.CACert), "takeover": me.Backup && !s.Thumper && alone, "exit": s.Exit, "paused": s.Paused, "proxy": p.w.proxy, "resolver": s.Resolver, "ads": s.Ads,
 		"offers": map[string]any{"exit": s.ExitOn, "filter": s.FilterOn, "upstream": s.Upstream},
 		"asked":  d.asked, "blocked": d.blocked, "sites": len(d.sites), "recent": d.recent,
-		"services": services, "name": s.Name, "key": s.key(), "thumper": s.Thumper, "reach": s.Reach, "zone": zone,
+		"services": services, "name": s.Name, "key": s.key(), "thumper": s.Thumper, "reach": s.Reach, "port": p.w.port, "zone": zone,
 		"network": n, "open": open, "pending": p.w.waiting(), "health": checks}
 }
 

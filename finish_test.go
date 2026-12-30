@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -327,5 +328,47 @@ func TestPodmanComplaints(t *testing.T) {
 	}
 	if got := mainComplaint("only this"); got != "only this" {
 		t.Fatal(got)
+	}
+}
+
+func TestSetPort(t *testing.T) {
+	host, addr := thumper(t)
+	ip, _, _ := net.SplitHostPort(addr)
+	fl, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, freeStr, _ := net.SplitHostPort(fl.Addr().String())
+	fl.Close()
+	free, _ := strconv.Atoi(freeStr)
+
+	if err := host.setPort(free); err != nil {
+		t.Fatal(err)
+	}
+	s := host.store.get()
+	if s.Port != free {
+		t.Fatalf("port not saved: %d", s.Port)
+	}
+	want := net.JoinHostPort(ip, freeStr)
+	if len(s.Reach) == 0 || s.Reach[0] != want {
+		t.Fatalf("reach not moved to the new port: %v", s.Reach)
+	}
+	if m, _ := s.Network.find(host.key); len(m.Addrs) == 0 || m.Addrs[0] != want {
+		t.Fatalf("the Thumper address others use was not updated: %v", m.Addrs)
+	}
+	for _, bad := range []int{0, 70000, pagePort, proxyPort} {
+		if host.setPort(bad) == nil {
+			t.Errorf("accepted a port it should refuse: %d", bad)
+		}
+	}
+	busy, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	_, busyStr, _ := net.SplitHostPort(busy.Addr().String())
+	taken, _ := strconv.Atoi(busyStr)
+	if host.setPort(taken) == nil {
+		t.Error("accepted a port already in use")
 	}
 }

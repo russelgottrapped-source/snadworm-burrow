@@ -121,6 +121,7 @@ type Settings struct {
 	Trusted  string `json:"trusted,omitempty"`   // the certificate this PC's own browsers trust, if the owner turned that on
 	NoPopups bool   `json:"no_popups,omitempty"` // alerts only show under Health
 	NoFiles  bool   `json:"no_files,omitempty"`  // files from other devices are refused
+	Port     int    `json:"port,omitempty"`      // the port other devices connect to on this Thumper, 0 = default 47800
 }
 
 type Store struct {

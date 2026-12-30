@@ -384,6 +384,41 @@ func (w *Worm) leave() error {
 	return nil
 }
 
+// setPort changes the port other devices connect to, and points this Thumper's own addresses at it. It takes effect
+// when Burrow restarts, which the page does right after.
+func (w *Worm) setPort(port int) error {
+	if port < 1 || port > 65535 || port == pagePort || port == proxyPort {
+		return Problem("No tunnel leads there. Choose a port from 1 to 65535 that Burrow doesn't already use.")
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(port)))
+	if err != nil {
+		return Problem(fmt.Sprintf("That gate is taken. Another program is using port %d, so pick another.", port))
+	}
+	l.Close()
+	save := w.store.change
+	if w.store.get().Thumper && w.store.get().Network != nil {
+		save = w.store.edit // a Thumper also signs its new address for the others
+	}
+	err = save(func(s *Settings) error {
+		s.Port = port
+		for i, a := range s.Reach {
+			if ap, e := netip.ParseAddrPort(a); e == nil {
+				s.Reach[i] = netip.AddrPortFrom(ap.Addr(), uint16(port)).String()
+			}
+		}
+		if s.Thumper && s.Network != nil {
+			if i := slices.IndexFunc(s.Network.Members, func(m Member) bool { return m.Key == s.key() }); i >= 0 {
+				s.Network.Members[i].Addrs = s.Reach
+			}
+		}
+		return nil
+	})
+	if err == nil && w.store.get().Thumper {
+		w.broadcast()
+	}
+	return err
+}
+
 func dropMember(n *Network, key string) {
 	n.Members = slices.DeleteFunc(slices.Clone(n.Members), func(m Member) bool { return m.Key == key })
 	n.Services = slices.DeleteFunc(n.Services, func(v Service) bool { return v.Device == key })
