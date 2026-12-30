@@ -1,0 +1,16 @@
+# Secrets — never publish. These sign the phone app; anyone with them could sign fake updates.
+android/burrow.keystore
+android/burrow.keystore.password
+
+# Build output and binaries (ship these as GitHub Release downloads, not in the source)
+/dist/
+/burrow.exe
+*.apk
+*.so
+
+# Runtime data and generated files
+/backups/
+/browser/
+/exit-browser/
+burrow-ca.crt
+settings.json

@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en" data-os="">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SnadWorm Burrow</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6efe3; --card: #fffaf1; --ink: #2d2418; --soft: #6b5b45; --line: #ddceb4; --spice: #a8480f; --on: #2f6b3a; --off: #6b5b45; --bad: #a3261b }
+@media (prefers-color-scheme: dark) { :root { --bg: #1b1611; --card: #272019; --ink: #f1e6d4; --soft: #b9a88e; --line: #43382b; --spice: #f0934e; --on: #86c98f; --off: #b9a88e; --bad: #ff9a8c } }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif }
+header, main { max-width: 860px; margin: 0 auto; padding: 20px }
+header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline }
+h1 { font-size: 24px; margin: 0; color: var(--spice) }
+h2 { font-size: 18px; margin: 0 0 8px }
+p { margin: 0 0 12px }
+.soft { color: var(--soft) }
+nav { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap }
+section, .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 16px }
+section section { background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 16px 0 0; margin: 16px 0 0 }
+button, input, select, textarea { font: inherit; color: inherit; border-radius: 8px; border: 1px solid var(--soft); padding: 8px 14px; min-height: 42px; background: transparent }
+button { cursor: pointer }
+button.main { background: var(--spice); border-color: var(--spice); color: var(--bg); font-weight: 600 }
+button.bad { color: var(--bad); border-color: var(--bad) }
+button[aria-current=page] { border-color: var(--spice); color: var(--spice); font-weight: 600 }
+button:disabled { opacity: .55; cursor: default }
+:focus-visible { outline: 3px solid var(--spice); outline-offset: 2px }
+input, select, textarea { width: 100%; max-width: 380px; display: block; margin: 4px 0 12px }
+option { background: var(--card); color: var(--ink) }
+textarea { min-height: 84px; resize: vertical }
+.check { display: flex; align-items: center; gap: 10px; min-height: 42px }
+.check input { width: 20px; min-height: 20px; margin: 0; flex: none; accent-color: var(--spice) }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; max-width: 380px }
+fieldset label { display: flex; align-items: center; gap: 10px; min-height: 36px }
+fieldset input { width: 20px; min-height: 20px; margin: 0; flex: none; accent-color: var(--spice) }
+ul { list-style: none; margin: 0; padding: 0 }
+li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line) }
+li:first-child { border-top: 0 }
+li .grow { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere }
+.on { color: var(--on) } .off { color: var(--off) } .wrong { color: var(--bad) }
+.code { font: 700 38px/1.3 Consolas, monospace; letter-spacing: 3px; margin: 6px 0 }
+.long { font-size: 21px; letter-spacing: 1px; overflow-wrap: anywhere; user-select: all }
+#note { position: sticky; bottom: 12px; border: 2px solid var(--spice) }
+select.role { width: auto; margin: 0 }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflow: auto; font: 13px/1.5 Consolas, monospace; margin: 0 }
+.row { display: flex; gap: 8px; flex-wrap: wrap }
+</style>
+
+<header><h1>SnadWorm Burrow</h1><span id="where" class="soft"></span></header>
+<main>
+  <form id="gate" class="card" hidden>
+    <h2>Sign in</h2>
+    <label><span id="whose">Your Windows password</span> <input id="password" type="password" autocomplete="current-password" required></label>
+    <p class="soft" id="aboutPassword">A Windows Hello PIN won't work. Windows checks the password, and Burrow doesn't save it.</p>
+    <button class="main">Sign in</button>
+  </form>
+
+  <div id="app" hidden>
+    <div id="request" class="card" role="alert" hidden>
+      <h2 id="who"></h2>
+      <p>Is this code on both screens?</p>
+      <p class="code" id="code"></p>
+      <p class="soft">If the codes differ, someone may be in between. Choose No.</p>
+      <label id="stayFor">How long may it stay <select id="days"><option value="0">For good</option><option value="1">Guest, 1 day</option><option value="7">Guest, 7 days</option><option value="30">Guest, 30 days</option></select></label>
+      <div class="row" id="answers"><button class="main" id="yes">Yes, they match</button><button class="bad" id="no">No</button></div>
+      <p id="half" class="soft" hidden>You said yes. Waiting for the other device.</p>
+    </div>
+
+    <div id="paperCode" class="card" role="alert" hidden>
+      <h2>Your owner code</h2>
+      <p class="code long" id="paperText"></p>
+      <p>Write this on paper now. It won't be shown again, and Burrow doesn't keep it.</p>
+      <p>Only this code can choose or remove Thumpers and open your recovery file. Never type it on a device you don't trust. If you lose it, you need a new network to change Thumpers.</p>
+      <button class="main" id="written">I wrote it down</button>
+    </div>
+    <div id="silent" class="card" role="alert" hidden>
+      <h2>No Thumper answers</h2>
+      <p>This device is an approved backup. If it takes over, it connects your other devices until the Thumper is back. Nothing is lost: both lists are combined then.</p>
+      <button class="main" id="takeover">Take over</button>
+    </div>
+    <div id="stopped" class="card" role="alert" hidden>
+      <h2>Your exit stopped. What now?</h2>
+      <p id="stoppedWhy"></p>
+      <label id="otherExit">Use another Soundworm <select id="otherExits"></select></label>
+      <div class="row"><button class="main" id="again">Try the same one again</button><button id="switch">Switch</button><button class="bad" id="exitOff">Turn the exit off</button></div>
+      <p class="soft" style="margin-top:12px">Turning it off means websites see this device's own internet address again.</p>
+    </div>
+
+    <nav aria-label="Pages">
+      <button data-tab="devices">Devices</button>
+      <button data-tab="services">Services</button>
+      <button data-tab="internet">Internet</button>
+      <button data-tab="podman">Podman</button>
+      <button data-tab="health">Health</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+
+    <section id="devices">
+      <div id="alone">
+        <h2>Start here</h2>
+        <p>A Thumper is the device that stays on and connects the others.</p>
+        <div class="row"><button class="main" id="plant">Make this device a Thumper</button></div>
+        <section>
+          <form id="joinForm">
+            <h2>Or join a Thumper</h2>
+            <label>The Thumper's address <input id="address" placeholder="192.168.1.20" autocomplete="off" required></label>
+            <div class="row"><button>Ask to join</button><button type="button" id="find">Look on this Wi-Fi</button></div>
+            <ul id="found"></ul>
+          </form>
+        </section>
+        <section>
+          <form id="restoreForm">
+            <h2>Or bring back a lost Thumper</h2>
+            <p class="soft">Only do this if the old Thumper is gone for good. Two copies would confuse your devices.</p>
+            <label>Recovery file <input id="file" type="file" accept=".txt" required></label>
+            <label>Owner code <input id="paper" autocomplete="off" required></label>
+            <button>Restore</button>
+          </form>
+        </section>
+      </div>
+      <div id="together">
+        <h2 id="zone"></h2>
+        <ul id="members"></ul>
+        <section id="welcome">
+          <h2>Add a device</h2>
+          <p id="openText"></p>
+          <button id="open" class="main"></button>
+        </section>
+        <section id="linking">
+          <h2>Linked networks</h2>
+          <p class="soft">Two networks stay separate, but can share chosen services. Turn on connection mode on the other Thumper first.</p>
+          <ul id="links"></ul>
+          <form id="linkForm">
+            <label>Address of the other network's Thumper <input id="linkAddress" autocomplete="off" required></label>
+            <button>Link that network</button>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <section id="services" hidden>
+      <h2>Services</h2>
+      <p id="noServices" class="soft"></p>
+      <ul id="serviceList"></ul>
+      <section id="serviceEdit">
+        <form id="serviceForm">
+          <h2 id="serviceTitle">Add a service</h2>
+          <p class="soft">A service is an app that answers on a port, such as the LM Studio server on 1234.</p>
+          <label>Name <input id="svcName" maxlength="42" placeholder="ai" autocomplete="off" required></label>
+          <label>Device it runs on <select id="svcDevice" required></select></label>
+          <label>Port <input id="svcPort" type="number" min="1" max="65535" placeholder="1234" required></label>
+          <fieldset>
+            <legend>Who can open it</legend>
+            <label><input id="svcEveryone" type="checkbox"> Every device in the network</label>
+            <div id="svcAllow"></div>
+          </fieldset>
+          <div class="row"><button class="main" id="svcSave">Add service</button><button type="button" id="svcCancel" hidden>Cancel</button></div>
+        </form>
+      </section>
+    </section>
+
+    <section id="internet" hidden>
+      <form id="exitForm">
+        <h2>Your exit</h2>
+        <p class="soft">Websites see the internet address of the exit you choose. A Soundworm is a device that shares its internet or its ad blocking.</p>
+        <label>Go out through <select id="exit"></select></label>
+        <button class="main">Use this exit</button>
+      </form>
+      <div style="margin-top:16px">
+        <button id="browse">Open a browser that uses it</button>
+        <p class="soft" style="margin-top:8px">Only this browser, and apps set to the HTTP proxy <b id="proxy"></b>, use the exit. Everything else on this device keeps its normal internet.</p>
+      </div>
+      <section>
+        <form id="resolverForm">
+          <h2>Your ad blocker</h2>
+          <p class="soft">This can be a different device than your exit.</p>
+          <label>Ads are blocked by <select id="resolver"></select></label>
+          <button>Use this one</button>
+        </form>
+      </section>
+      <section>
+        <form id="offersForm">
+          <h2>Make this device a Soundworm</h2>
+          <label class="check"><input id="offerExit" type="checkbox"> Share this device's internet</label>
+          <p class="soft">Websites will see your internet address for what the others do. Your home network stays closed to them.</p>
+          <label class="check"><input id="offerFilter" type="checkbox"> Block ads for the other devices</label>
+          <p class="soft">This device then sees which sites they look up.</p>
+          <label>SOCKS5 connection point for Tor or a VPN (optional) <input id="upstream" placeholder="empty" autocomplete="off"></label>
+          <p class="soft">Burrow doesn't include Tor or a VPN. If you run one here, enter its address, such as 127.0.0.1:9050. If it stops, the exit stops too.</p>
+          <button>Save</button>
+        </form>
+      </section>
+      <section>
+        <form id="adsForm">
+          <h2>Ad blocking on this device</h2>
+          <p id="adsCount" class="soft"></p>
+          <label class="check"><input id="adsOn" type="checkbox"> Block ads and trackers</label>
+          <fieldset>
+            <legend>Blocklists</legend>
+            <label><input type="checkbox" data-list="ads"> Ads and trackers</label>
+            <label><input type="checkbox" data-list="adult"> Adult sites</label>
+            <label><input type="checkbox" data-list="gambling"> Gambling</label>
+          </fieldset>
+          <label>Your own blocklists, one link per line <textarea id="links" placeholder="A link to a list on GitHub, for example" spellcheck="false"></textarea></label>
+          <label>Always block these sites <textarea id="block" placeholder="example.com" spellcheck="false"></textarea></label>
+          <label>Never block these sites <textarea id="allow" placeholder="example.com" spellcheck="false"></textarea></label>
+          <button>Save</button>
+        </form>
+      </section>
+      <section>
+        <h2>Latest lookups</h2>
+        <p class="soft">Kept in memory only, and gone when Burrow stops.</p>
+        <ul id="recent"></ul>
+      </section>
+    </section>
+
+    <section id="podman" hidden>
+      <h2>Podman</h2>
+      <p class="soft">The containers on this device.</p>
+      <div class="row"><button id="podList">Refresh</button></div>
+      <ul id="pods"></ul>
+      <pre id="podLog" tabindex="0" aria-label="Container log" hidden></pre>
+      <section>
+        <form id="podForm">
+          <h2>Add a container</h2>
+          <label>Name <input id="podName" maxlength="100" autocomplete="off" required></label>
+          <label>Image <input id="podImage" placeholder="docker.io/library/nginx:latest" autocomplete="off" required></label>
+          <label>Port on this device (optional) <input id="podPort" type="number" min="1" max="65535"></label>
+          <label>Port inside the container (optional) <input id="podInside" type="number" min="1" max="65535"></label>
+          <p class="soft">Only this device can reach the port. To let others in, share it under Services. Only add images you trust.</p>
+          <button class="main">Add and start</button>
+        </form>
+      </section>
+    </section>
+
+    <section id="health" hidden>
+      <h2>Health</h2><ul id="checks"></ul>
+      <section>
+        <h2>Alerts</h2>
+        <label class="check"><input id="popups" type="checkbox"> Show alerts on the screen</label>
+        <p class="soft">Burrow tells you when a Thumper or service stops, after about a minute.</p>
+        <ul id="alerts"></ul>
+      </section>
+    </section>
+
+    <section id="settings" hidden>
+      <form id="renameForm">
+        <h2>This device</h2>
+        <label>Name <input id="name" maxlength="42" autocomplete="off" required></label>
+        <button id="rename">Save name</button>
+        <p id="renameWhy" class="soft">Leave the network to change the name.</p>
+      </form>
+      <section>
+        <h2>On this device</h2>
+        <label class="check"><input id="files" type="checkbox"> Accept files from my other devices</label>
+        <p class="soft">They are saved in <span id="inbox"></span>. Guests can't send any.</p>
+        <div id="startRow"><label class="check"><input id="startup" type="checkbox"> Start Burrow with this computer</label></div>
+        <div id="browserRow">
+          <label class="check"><input id="browsers" type="checkbox"> Use service addresses in my normal browser</label>
+          <p class="soft">Windows will ask you to trust Burrow's certificate. It only works for addresses in your own network.</p>
+        </div>
+        <div id="phoneRow" hidden>
+          <label class="check"><input id="vpn" type="checkbox"> Keep running, using Android's VPN mode</label>
+          <p class="soft">This also lets phone apps open services and use your exit and ad blocker. Another VPN, such as Tailscale, switches off meanwhile.</p>
+          <button id="phoneCert">Trust services in the phone's own browser</button>
+        </div>
+      </section>
+      <section id="thumperOnly">
+        <h2>Recovery file</h2>
+        <p>If this device breaks, the file and your owner code bring your Thumper back on another one. Keep the file on a different device.</p>
+        <button id="recovery">Make a recovery file</button>
+        <form id="reachForm">
+          <h2 style="margin-top:20px">Address</h2>
+          <p>Devices look for this Thumper at <b id="reach"></b>.</p>
+          <label>New address (leave empty to use this device's current one) <input id="newReach" autocomplete="off"></label>
+          <p class="soft">You can enter up to four with commas between them, such as a home address and a web name for when you're away.</p>
+          <button>Update address</button>
+        </form>
+      </section>
+      <section>
+        <h2>Leave or stop</h2>
+        <div class="row">
+          <button id="out">Sign out</button>
+          <button id="quit">Stop Burrow</button>
+          <button id="leave" class="bad"></button>
+        </div>
+      </section>
+    </section>
+  </div>
+  <p id="note" class="card" role="status" hidden></p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id)
+const os = document.documentElement.dataset.os, phone = window.phone // the Android app, if this page runs in it
+if (os !== 'windows') {
+  $('whose').textContent = "This computer's password"
+  $('aboutPassword').textContent = "Use the one you sign in with. Burrow doesn't save it."
+  $('browserRow').hidden = true
+}
+if (phone) $('startRow').hidden = $('browserRow').hidden = $('out').hidden = document.querySelector('[data-tab=podman]').hidden = !($('phoneRow').hidden = false)
+let token = sessionStorage.getItem('token') || '', now = null, drawn = '', noteTimer
+
+function note(text, bad) {
+  $('note').textContent = text
+  $('note').className = 'card' + (bad ? ' wrong' : '')
+  $('note').hidden = !text
+  clearTimeout(noteTimer)
+  noteTimer = setTimeout(() => $('note').hidden = true, 12000)
+}
+
+async function call(path, body = {}) {
+  let r
+  try {
+    r = await fetch('/' + path, { method: 'POST', headers: { 'X-Burrow': token }, body: JSON.stringify(body) })
+  } catch { throw Error('The worm went under. Burrow is not running on this device, so start it again.') }
+  const out = await r.json()
+  if (r.status === 401) signedOut()
+  if (!r.ok) throw Error(out.error)
+  return out
+}
+
+function signedOut() {
+  if (phone) return void setTimeout(() => location.reload(), 1500) // the app signs in by itself
+  token = drawn = ''
+  filled = {}
+  now = null
+  sessionStorage.removeItem('token')
+  $('app').hidden = true
+  $('where').textContent = ''
+  $('paperCode').hidden = true
+  $('paperText').textContent = ''
+  $('gate').hidden = false
+  $('password').focus()
+}
+
+// act runs what a button does, and shows the result or the error
+async function act(button, work) {
+  if (button) button.disabled = true
+  try {
+    const text = await work()
+    if (text) note(text)
+    if (token) await refresh()
+  } catch (e) { note(e.message, true) }
+  if (button) button.disabled = false
+}
+// ownerCode is null when somebody changed their mind
+const ownerCode = why => prompt(why + '\n\nType the owner code from your paper:')
+const click = (id, work) => $(id).onclick = () => act($(id), work)
+const submit = (id, work) => $(id).onsubmit = e => { e.preventDefault(); act(e.submitter, work) }
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag)
+  e.textContent = text
+  if (cls) e.className = cls
+  return e
+}
+
+async function refresh() {
+  const s = now = await call('state'), p = s.pending
+  $('gate').hidden = true
+  $('app').hidden = false
+  $('request').hidden = !p
+  if (!p) $('code').textContent = ''
+  else if ($('code').textContent !== p.code) { // only when it is new, so screen readers say it once
+    $('who').textContent = p.link ? 'Link with the network ' + p.name + '?' : s.thumper ? p.name + ' wants to join' : 'Joining ' + p.name
+    $('stayFor').hidden = p.link || !s.thumper
+    $('days').value = '0'
+    $('code').textContent = p.code
+  }
+  $('answers').hidden = !!p?.mine
+  $('half').hidden = !p?.mine
+  $('openText').textContent = s.open
+    ? `Open for ${Math.ceil(s.open / 60)} more minutes. On the other device, join ${(s.reach || []).join(' or ')}.`
+    : 'Turn on connection mode, then join from the other device. It turns off by itself after 10 minutes.'
+  $('open').textContent = s.open ? 'Turn off connection mode' : 'Turn on connection mode'
+  $('adsCount').textContent = `${s.sites.toLocaleString()} sites on the lists. ${s.blocked} of ${s.asked} lookups blocked since Burrow started.`
+  $('recent').replaceChildren(...(s.recent || []).slice(0, 15).map(l => {
+    const li = el('li', '')
+    li.append(el('span', l.site, 'grow'), el('span', l.who, 'soft'), el('span', l.blocked ? 'blocked' : 'allowed', l.blocked ? 'wrong' : 'on'))
+    return li
+  }))
+  const calm = JSON.stringify({ ...s, open: 0, pending: 0, asked: 0, blocked: 0, recent: 0 })
+  if (calm !== drawn) draw(s) // otherwise leave the buttons alone, someone may be about to press one
+  drawn = calm
+}
+
+function draw(s) {
+  $('where').textContent = s.name + (s.thumper ? ', Thumper' : '')
+  $('alone').hidden = !!s.network
+  $('together').hidden = $('leave').hidden = $('renameWhy').hidden = !s.network
+  $('welcome').hidden = $('linking').hidden = $('thumperOnly').hidden = !s.thumper
+  drawLinks(s)
+  $('zone').textContent = s.zone
+  $('silent').hidden = !s.takeover
+  $('members').replaceChildren(...(s.network?.members || []).map(m => {
+    const li = el('li', ''), me = m.key === s.key
+    const about = el('div', '', 'grow')
+    about.append(el('b', m.name), el('div', [me && 'this device', m.thumper ? 'Thumper' : m.backup && 'backup Thumper', m.exit && 'shares its internet', m.filter && 'blocks ads', m.until && 'guest until ' + new Date(m.until).toLocaleString()].filter(Boolean).join(', '), 'soft'))
+    li.append(about, el('span', m.online ? '● online' : '○ offline', m.online ? 'on' : 'off'))
+    if (!me) {
+      const test = el('button', 'Test')
+      test.setAttribute('aria-label', 'Test the connection to ' + m.name)
+      test.onclick = () => act(test, async () => (await call('hello', { key: m.key })).text)
+      const give = el('button', 'Send a file')
+      give.setAttribute('aria-label', 'Send a file to ' + m.name)
+      give.onclick = () => chooseFile(file => act(give, () => sendFile(m, file)))
+      li.append(test, give)
+      give.hidden = s.network.members.some(x => x.key === s.key && x.until) // guests can't send
+    }
+    if (!me && s.thumper) {
+      const role = el('select', ''), was = m.thumper ? 'thumper' : m.backup ? 'backup' : ''
+      role.setAttribute('aria-label', 'Role of ' + m.name)
+      role.className = 'role'
+      for (const [value, text] of [['', 'Ordinary device'], ['backup', 'Backup Thumper'], ['thumper', 'Thumper']]) { const o = el('option', text); o.value = value; role.append(o) }
+      role.value = was
+      role.onchange = () => {
+        const ask = { '': `Take the Thumper role away from ${m.name}? It can no longer let devices in or change services.`,
+          backup: `Make ${m.name} a backup? If no Thumper answers, its owner can let it take over with one click.`,
+          thumper: `Make ${m.name} a Thumper? It should always be on, and it can let devices in, remove them and change services.` }[role.value]
+        const owner = ownerCode(ask)
+        if (owner === null) { role.value = was; return }
+        act(role, async () => {
+          try { await call('role', { key: m.key, role: role.value, owner }) } catch (e) { role.value = was; throw e } return 'Role saved.' })
+      }
+      if (!m.until) li.append(role) // a guest can't have one
+      const gone = el('button', 'Remove', 'bad')
+      gone.setAttribute('aria-label', 'Remove ' + m.name)
+      gone.onclick = () => {
+        const ask = `Remove ${m.name}? It loses access right away and has to join again to come back.`
+        const owner = was ? ownerCode(ask + ' If it was stolen, also check your other devices and services afterwards.') : confirm(ask) ? '' : null
+        if (owner !== null) act(gone, async () => { await call('remove', { key: m.key, owner }); return m.name + ' is out of the network.' })
+      }
+      li.append(gone)
+    }
+    return li
+  }))
+  drawServices(s)
+  drawInternet(s)
+  $('checks').replaceChildren(...s.health.map(c => {
+    const li = el('li', '')
+    li.append(el('span', c.ok ? '✓ Good' : '! Look at this', c.ok ? 'on' : 'wrong'), el('span', c.text, 'grow'))
+    return li
+  }))
+  $('popups').checked = s.popups
+  $('alerts').replaceChildren(...(s.alerts || []).map(a => {
+    const li = el('li', '')
+    li.append(el('span', new Date(a.at).toLocaleString(), 'soft'), el('span', a.text, 'grow ' + (a.ok ? 'on' : 'wrong')))
+    return li
+  }))
+  $('files').checked = s.files
+  $('inbox').textContent = s.inbox
+  $('startup').checked = s.startup
+  $('browsers').checked = s.browsers
+  if (phone) $('vpn').checked = phone.vpn()
+  if (document.activeElement !== $('name')) $('name').value = s.name
+  $('name').disabled = $('rename').disabled = !!s.network
+  $('reach').textContent = (s.reach || []).join(' or ') || 'no address'
+  last = s.thumper && !s.network?.members.some(m => m.thumper && m.key !== s.key)
+  $('leave').textContent = last ? 'End this network' : 'Leave this network'
+}
+
+// pick fills a list of devices. A chosen one that is gone stays visible, so it is clear what is set.
+function pick(id, first, devices, chosen) {
+  const options = first ? [['', first]] : []
+  for (const m of devices) options.push([m.key, m.name + (m.online ? '' : ' (offline)')])
+  if (chosen && !devices.some(m => m.key === chosen)) options.push([chosen, 'A device that is not available'])
+  $(id).replaceChildren(...options.map(([value, text]) => { const o = el('option', text); o.value = value; return o }))
+  $(id).value = chosen
+}
+
+let filled = {}
+function changed(name, value) { // so a form is only refilled when its saved values change, not while someone types
+  const text = JSON.stringify(value)
+  if (filled[name] === text) return false
+  filled[name] = text
+  return true
+}
+
+function drawInternet(s) {
+  const others = (s.network?.members || []).filter(m => m.key !== s.key)
+  const exits = others.filter(m => m.exit), filters = others.filter(m => m.filter), rest = exits.filter(m => m.key !== s.exit)
+  $('stopped').hidden = !s.paused
+  if ($('stoppedWhy').textContent !== s.paused) $('stoppedWhy').textContent = s.paused
+  if (changed('rest', rest)) pick('otherExits', '', rest, rest[0]?.key || '')
+  $('otherExit').hidden = $('switch').hidden = !rest.length
+  if (changed('exit', [exits, s.exit])) pick('exit', "This device's own internet", exits, s.exit)
+  if (changed('resolver', [filters, s.resolver])) pick('resolver', 'This device', filters, s.resolver)
+  $('proxy').textContent = s.proxy || '(not running)'
+  $('offersForm').parentElement.hidden = !s.network
+  if (changed('offers', s.offers)) {
+    $('offerExit').checked = s.offers.exit
+    $('offerFilter').checked = s.offers.filter
+    $('upstream').value = s.offers.upstream
+  }
+  if (changed('ads', s.ads)) {
+    const lists = s.ads.lists || [], boxes = [...document.querySelectorAll('[data-list]')]
+    $('adsOn').checked = s.ads.on
+    for (const b of boxes) b.checked = lists.includes(b.dataset.list)
+    $('links').value = lists.filter(l => !boxes.some(b => b.dataset.list === l)).join('\n')
+    $('block').value = (s.ads.block || []).join('\n')
+    $('allow').value = (s.ads.allow || []).join('\n')
+  }
+}
+const lines = id => $(id).value.split('\n').map(l => l.trim()).filter(Boolean)
+const useExit = async key => {
+  await call('exit', { key })
+  return key ? 'You now go out through ' + (now.network.members.find(m => m.key === key)?.name || 'the exit') + '.' : "The exit is off. You use this device's own internet."
+}
+submit('exitForm', () => useExit($('exit').value))
+click('again', () => useExit(now.exit))
+click('switch', () => useExit($('otherExits').value))
+click('exitOff', () => useExit(''))
+click('browse', async () => { await call('browse') })
+submit('resolverForm', async () => { await call('resolver', { key: $('resolver').value }); return 'Ad blocker chosen.' })
+submit('offersForm', async () => {
+  await call('offers', { exit: $('offerExit').checked, filter: $('offerFilter').checked, upstream: $('upstream').value })
+  return 'Saved. The other devices can see it now.'
+})
+submit('adsForm', async () => {
+  const lists = [...document.querySelectorAll('[data-list]:checked')].map(b => b.dataset.list).concat(lines('links'))
+  await call('ads', { ads: { on: $('adsOn').checked, lists, allow: lines('allow'), block: lines('block') } })
+  return 'Saved. New lists can take a minute to download. Problems show up under Health.'
+})
+
+let last = false // the only Thumper left
+click('takeover', async () => { await call('takeover'); return 'The thumper beats here now. Your other devices find it within half a minute.' })
+
+let changing = '' // the service in the form, or '' for a new one
+
+function drawServices(s) {
+  $('noServices').hidden = s.services.length > 0
+  $('noServices').textContent = !s.network ? 'Join a network first, or make this device a Thumper.'
+    : s.thumper ? 'No services yet. Add the first one below.' : 'Nothing this device can open yet. Services are added on the Thumper.'
+  $('serviceEdit').hidden = !s.thumper
+  $('serviceList').replaceChildren(...s.services.map(v => {
+    const li = el('li', ''), about = el('div', '', 'grow')
+    const who = v.everyone ? 'every device' : s.network.members.filter(m => v.allow?.includes(m.key)).map(m => m.name).join(', ') || 'no other device'
+    about.append(el('b', v.name), el('div', v.url), el('div', `Port ${v.port} on ${v.owner}` + (s.thumper ? `. Open to ${who}.` : ''), 'soft'))
+    li.append(about)
+    if (v.mine) {
+      const open = el('button', 'Open', 'main')
+      open.setAttribute('aria-label', 'Open ' + v.name)
+      open.onclick = () => act(open, async () => { const r = await call('visit', { name: v.name }); if (phone && !phone.open(r.url)) return 'Turn on VPN mode under Settings first, so the phone can find this address.' })
+      li.append(open)
+    }
+    if (s.thumper) {
+      const change = el('button', 'Change'), gone = el('button', 'Remove', 'bad')
+      change.setAttribute('aria-label', 'Change ' + v.name)
+      gone.setAttribute('aria-label', 'Remove ' + v.name)
+      change.onclick = () => { fillService(v); $('svcPort').focus() }
+      gone.onclick = () => confirm(`Remove the address of ${v.name}? The app itself keeps running.`) &&
+        act(gone, async () => { await call('unservice', { name: v.name }); return v.name + ' is no longer shared.' })
+      li.append(change, gone)
+    }
+    return li
+  }))
+  // keep what is being typed when a device comes online meanwhile
+  const members = (s.network?.members || []).map(m => m.key + m.name).join()
+  if (drawServices.members !== members) { drawServices.members = members; fillService() }
+}
+
+function fillService(v) {
+  changing = v?.name || ''
+  const members = now?.network?.members || []
+  $('serviceTitle').textContent = v ? 'Change ' + v.name : 'Add a service'
+  $('svcSave').textContent = v ? 'Save changes' : 'Add service'
+  $('svcCancel').hidden = !v
+  $('svcName').value = v?.name || ''
+  $('svcName').readOnly = !!v
+  $('svcPort').value = v?.port || ''
+  $('svcDevice').replaceChildren(...members.map(m => { const o = el('option', m.name); o.value = m.key; return o }))
+  $('svcDevice').value = v?.device || now?.key
+  $('svcEveryone').checked = !!v?.everyone
+  $('svcAllow').replaceChildren(...members.map(m => {
+    const label = el('label', ''), box = el('input', '')
+    box.type = 'checkbox'
+    box.value = m.key
+    box.checked = !!v?.allow?.includes(m.key)
+    label.append(box, m.name)
+    return label
+  }))
+  whoCan()
+}
+function whoCan() { // the device with the app can always open it
+  for (const box of $('svcAllow').querySelectorAll('input')) box.closest('label').hidden = box.value === $('svcDevice').value
+  $('svcAllow').hidden = $('svcEveryone').checked
+}
+$('svcEveryone').onchange = $('svcDevice').onchange = whoCan
+$('svcCancel').onclick = () => fillService()
+submit('serviceForm', async () => {
+  const service = { name: $('svcName').value, device: $('svcDevice').value, port: +$('svcPort').value, everyone: $('svcEveryone').checked,
+    allow: [...$('svcAllow').querySelectorAll('input:checked')].map(b => b.value).filter(k => k !== $('svcDevice').value) }
+  await call('service', { service, yes: !!changing })
+  const text = changing ? 'Changes saved.' : 'The service has an address now.'
+  fillService()
+  return text
+})
+
+const tabs = document.querySelectorAll('[data-tab]')
+function show(name) {
+  for (const b of tabs) {
+    $(b.dataset.tab).hidden = b.dataset.tab !== name
+    b.dataset.tab === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')
+  }
+}
+for (const b of tabs) b.onclick = () => {
+  show(b.dataset.tab)
+  if (b.dataset.tab === 'podman') act($('podList'), listPods)
+}
+
+function chooseFile(then) {
+  const pick = el('input', '')
+  pick.type = 'file'
+  pick.onchange = () => pick.files[0] && then(pick.files[0])
+  pick.click()
+}
+async function sendFile(m, file) {
+  note('Sending ' + file.name + ' to ' + m.name + '…')
+  let r
+  try {
+    r = await fetch('/send', { method: 'POST', headers: { 'X-Burrow': token, 'X-To': m.key, 'X-Name': encodeURIComponent(file.name) }, body: file })
+  } catch { throw Error('The carryall went down. The file did not arrive, so send it again.') }
+  if (!r.ok) throw Error((await r.json()).error)
+  return m.name + ' has ' + file.name + ' now.'
+}
+
+click('find', async () => {
+  const { found } = await call('find')
+  $('found').replaceChildren(...found.map(f => {
+    const li = el('li', ''), join = el('button', 'Ask to join')
+    join.type = 'button'
+    join.setAttribute('aria-label', 'Ask to join ' + f.name)
+    join.onclick = () => act(join, async () => { await call('join', { address: f.address }) })
+    li.append(el('span', f.name + ' at ' + f.address, 'grow'), join)
+    return li
+  }))
+  if (!found.length) return 'No Thumper answered. Turn on connection mode on the Thumper, or type its address.'
+})
+
+const theirs = {} // what each linked network shares, once asked
+function drawLinks(s) {
+  $('links').replaceChildren(...s.links.map(l => {
+    const li = el('li', ''), about = el('div', '', 'grow'), box = el('fieldset', '')
+    about.append(el('b', l.name))
+    box.append(el('legend', 'They may use'))
+    const mine = s.services.filter(v => !s.links.some(o => o.doors?.some(d => d.port === v.port && v.device === s.key)))
+    for (const v of mine) {
+      const label = el('label', ''), tick = el('input', '')
+      tick.type = 'checkbox'
+      tick.value = v.name
+      tick.checked = !!l.share?.includes(v.name)
+      tick.onchange = () => act(tick, async () => {
+        try { await call('share', { key: l.key, names: [...box.querySelectorAll('input:checked')].map(b => b.value) }) } catch (e) { tick.checked = !tick.checked; throw e }
+        return 'Saved.'
+      })
+      label.append(tick, v.name)
+      box.append(label)
+    }
+    if (!mine.length) box.append(el('p', 'You have no services to share yet.', 'soft'))
+    about.append(box)
+    for (const name of new Set([...(theirs[l.key] || []), ...(l.doors || []).map(d => d.service)])) {
+      const used = l.doors?.some(d => d.service === name), use = el('button', (used ? 'Stop using ' : 'Use ') + name)
+      use.onclick = () => act(use, async () => {
+        await call('door', { key: l.key, name, yes: !used })
+        return used ? 'Removed.' : 'Added under Services. Choose there who can open it.'
+      })
+      about.append(use, ' ')
+    }
+    const ask = el('button', 'What do they share?'), end = el('button', 'Unlink', 'bad')
+    ask.onclick = () => act(ask, async () => {
+      theirs[l.key] = (await call('theirs', { key: l.key })).names || []
+      drawn = ''
+      if (!theirs[l.key].length) return l.name + ' shares nothing with you yet.'
+    })
+    end.onclick = () => confirm(`Unlink ${l.name}? Shared services stop on both sides.`) && act(end, async () => { await call('unlink', { key: l.key }); return 'The networks are separate again.' })
+    li.append(about, ask, end)
+    return li
+  }))
+}
+submit('linkForm', async () => { await call('link', { address: $('linkAddress').value.trim() }); $('linkAddress').value = '' })
+
+async function listPods() {
+  const { containers } = await call('podman', { op: 'list' })
+  $('pods').replaceChildren(...containers.map(c => {
+    const li = el('li', ''), about = el('div', '', 'grow'), runs = c.state === 'running'
+    about.append(el('b', c.name), el('div', c.image + (c.port ? `, port ${c.port}` : ''), 'soft'))
+    li.append(about, el('span', c.status || c.state, runs ? 'on' : 'off'))
+    const button = (text, op, ask) => {
+      const b = el('button', text)
+      b.setAttribute('aria-label', text + ' ' + c.name)
+      b.onclick = () => (!ask || confirm(ask)) && act(b, async () => {
+        const r = await call('podman', { op, container: { name: c.name } })
+        if (op === 'logs') { $('podLog').textContent = r.text; $('podLog').hidden = false; $('podLog').focus() } else await listPods()
+      })
+      li.append(b)
+    }
+    button(runs ? 'Stop' : 'Start', runs ? 'stop' : 'start')
+    button('Log', 'logs')
+    if (!runs) button('Remove', 'remove', `Remove the container ${c.name}? What it saved inside itself is lost. Its volumes stay.`)
+    return li
+  }))
+  if (!containers.length) return 'There are no containers on this device yet.'
+}
+click('podList', listPods)
+submit('podForm', async () => {
+  note('Adding ' + $('podName').value + '. Downloading the image can take a few minutes.')
+  await call('podman', { op: 'add', container: { name: $('podName').value, image: $('podImage').value, port: +$('podPort').value, inside: +$('podInside').value } })
+  $('podForm').reset()
+  await listPods()
+  return 'The container runs.'
+})
+
+// a tick box that is saved right away, and jumps back if that fails
+const toggle = (id, path, done) => $(id).onchange = () => act($(id), async () => {
+  const yes = $(id).checked
+  try { await call(path, { yes }) } catch (e) { $(id).checked = !yes; throw e }
+  drawn = ''
+  return done
+})
+toggle('popups', 'popups', 'Saved.')
+toggle('files', 'files', 'Saved.')
+toggle('startup', 'startup', 'Saved.')
+toggle('browsers', 'browsers', 'Saved. You may need to restart your browser.')
+$('vpn').onchange = () => phone.setVpn($('vpn').checked)
+click('phoneCert', async () => { await call('certificate'); return phone.certificate() })
+show(location.hash === '#exit' ? 'internet' : 'devices')
+
+submit('gate', async () => {
+  const password = $('password').value
+  $('password').value = ''
+  token = (await call('login', { password })).token
+  sessionStorage.setItem('token', token)
+  $('note').hidden = true
+})
+click('plant', async () => {
+  $('paperText').textContent = (await call('thumper')).code
+  $('paperCode').hidden = false
+  return 'The thumper beats. This device now keeps your network together.'
+})
+submit('joinForm', async () => { await call('join', { address: $('address').value.trim() }) })
+submit('restoreForm', async () => {
+  await call('restore', { file: await $('file').files[0].text(), code: $('paper').value })
+  $('restoreForm').reset()
+  signedOut()
+  return 'The Thumper is back. Sign in again in a moment.'
+})
+click('open', async () => { await call('open', { yes: !now.open }) })
+click('yes', async () => { await call('decide', { code: $('code').textContent, yes: true, days: +$('days').value }) })
+click('no', async () => { await call('decide', { code: $('code').textContent, yes: false }); return 'Refused.' })
+submit('renameForm', async () => { await call('rename', { name: $('name').value }); return 'Name saved.' })
+submit('reachForm', async () => {
+  await call('thumper', { address: $('newReach').value.trim() })
+  $('newReach').value = ''
+  return 'Address updated.'
+})
+click('recovery', async () => {
+  const owner = ownerCode('Make a recovery file for this Thumper?')
+  if (owner === null) return
+  const r = await call('recovery', { owner }), a = el('a', '')
+  if (phone) return phone.save('burrow-recovery.txt', r.file)
+  a.href = 'data:text/plain,' + encodeURIComponent(r.file)
+  a.download = 'burrow-recovery.txt'
+  a.click()
+  return 'The recovery file is in your downloads folder.'
+})
+$('written').onclick = () => { $('paperText').textContent = ''; $('paperCode').hidden = true }
+click('out', async () => { await call('logout'); signedOut() })
+click('quit', async () => {
+  if (!confirm('Stop Burrow on this device?' + (last ? ' Your devices lose their Thumper until it starts again.' : ''))) return
+  await call('quit')
+  signedOut()
+  $('gate').hidden = true
+  return 'Burrow has stopped. You can close this window.'
+})
+click('leave', async () => {
+  const ends = last
+  if (!confirm(ends ? "End this network? Every device has to join again, and this can't be undone." : 'Leave this network?')) return
+  await call('leave')
+  return ends ? 'The network has ended.' : 'This device left the network.'
+})
+
+if (phone) act(null, async () => { token = (await call('login', { password: phone.key() })).token })
+else if (token) act(null, async () => {})
+else signedOut()
+setInterval(() => { if (token && !document.hidden) refresh().catch(e => note(e.message, true)) }, 1500)
+</script>
+</html>
