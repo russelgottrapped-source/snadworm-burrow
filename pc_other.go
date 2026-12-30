@@ -16,8 +16,46 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
+
+// sysMem reports used and total physical memory from /proc/meminfo. Zeroes (e.g. on a Mac) hide the card.
+func sysMem() (used, all uint64) {
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, 0
+	}
+	var total, avail uint64
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		var v uint64
+		fmt.Sscan(f[1], &v)
+		switch f[0] {
+		case "MemTotal:":
+			total = v * 1024 // the file is in kB
+		case "MemAvailable:":
+			avail = v * 1024
+		}
+	}
+	if total == 0 {
+		return 0, 0
+	}
+	return total - avail, total
+}
+
+// sysDisk reports used and total bytes of the filesystem that holds dir.
+func sysDisk(dir string) (used, all uint64) {
+	var st syscall.Statfs_t
+	if syscall.Statfs(dir, &st) != nil {
+		return 0, 0
+	}
+	all = st.Blocks * uint64(st.Bsize)
+	return all - st.Bfree*uint64(st.Bsize), all
+}
 
 // phoneKey is what the Android app signs in with. It makes a new one every time it starts Burrow.
 var phoneKey string

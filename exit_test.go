@@ -408,11 +408,20 @@ func TestIsPublic(t *testing.T) {
 }
 
 func TestLists(t *testing.T) {
-	var got []string
-	readList(strings.NewReader("# title\n0.0.0.0 0.0.0.0\n0.0.0.0 One.example # why\n127.0.0.1 localhost\n127.0.0.1 two.example\n||three.example^\n||part.example/ads\nfour.example\n! note\n@@||ok.example^\n1.2.3.4\n"),
-		func(s string) { got = append(got, s) })
-	if strings.Join(got, " ") != "one.example two.example three.example four.example" {
+	var got, exempt []string
+	readList(strings.NewReader("# title\n0.0.0.0 0.0.0.0\n0.0.0.0 One.example # why\n127.0.0.1 localhost\n127.0.0.1 two.example\n||three.example^\n||part.example/ads\nfour.example\n*.five.example\n.six.example\n! note\n@@||ok.example^\n1.2.3.4\n"),
+		func(s string, allow bool) {
+			if allow {
+				exempt = append(exempt, s)
+			} else {
+				got = append(got, s)
+			}
+		})
+	if strings.Join(got, " ") != "one.example two.example three.example four.example five.example six.example" {
 		t.Error(got)
+	}
+	if strings.Join(exempt, " ") != "ok.example" {
+		t.Error(exempt)
 	}
 	if l := listLink("https://github.com/me/lists/blob/main/dir/ads.txt"); l != "https://raw.githubusercontent.com/me/lists/main/dir/ads.txt" {
 		t.Error(l)

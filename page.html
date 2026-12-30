@@ -44,6 +44,14 @@ li .grow { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere }
 select.role { width: auto; margin: 0 }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflow: auto; font: 13px/1.5 Consolas, monospace; margin: 0 }
 .row { display: flex; gap: 8px; flex-wrap: wrap }
+.meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 4px 0 4px }
+.meter { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px }
+.meter .label { font-size: 13px; color: var(--soft) }
+.meter b { display: block; font-size: 24px; line-height: 1.2; margin: 2px 0 }
+.meter .sub { font-size: 13px; color: var(--soft); overflow-wrap: anywhere }
+.bar { height: 7px; border-radius: 6px; background: var(--line); margin-top: 8px; overflow: hidden }
+.bar i { display: block; height: 100%; background: var(--spice) }
+.bar i.hot { background: var(--bad) }
 </style>
 
 <header><h1>SnadWorm Burrow</h1><span id="where" class="soft"></span></header>
@@ -204,6 +212,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflo
           <label>Your own blocklists, one link per line <textarea id="links" placeholder="A link to a list on GitHub, for example" spellcheck="false"></textarea></label>
           <label>Always block these sites <textarea id="block" placeholder="example.com" spellcheck="false"></textarea></label>
           <label>Never block these sites <textarea id="allow" placeholder="example.com" spellcheck="false"></textarea></label>
+          <p class="soft">One per line. Plain names (<b>example.com</b>) or AdGuard-style rules (<b>||ads.example.com^</b>, <b>*.example.com</b>) both work, and a rule covers every name below it. Blocklists may carry <b>@@</b> exceptions that keep a site allowed.</p>
           <button>Save</button>
         </form>
       </section>
@@ -234,7 +243,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflo
     </section>
 
     <section id="health" hidden>
-      <h2>Health</h2><ul id="checks"></ul>
+      <h2>System</h2>
+      <p class="soft">Live readings from this device, refreshed every moment.</p>
+      <div class="meters" id="meters"></div>
+      <section>
+        <h2>Checks</h2>
+        <ul id="checks"></ul>
+      </section>
       <section>
         <h2>Alerts</h2>
         <label class="check"><input id="popups" type="checkbox"> Show alerts on the screen</label>
@@ -364,6 +379,30 @@ function el(tag, text, cls) {
   return e
 }
 
+// The Health page's live system cards, in the spirit of Cockpit. Called every refresh so the numbers move.
+const bytes = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++ } return n.toFixed(i && n < 10 ? 1 : 0) + ' ' + u[i] }
+const dur = sec => { const d = sec / 86400 | 0, h = sec % 86400 / 3600 | 0, m = sec % 3600 / 60 | 0; return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${sec % 60 | 0}s` }
+function meterCard(label, value, sub, frac) {
+  const c = el('div', '', 'meter')
+  c.append(el('div', label, 'label'), el('b', value))
+  if (sub) c.append(el('div', sub, 'sub'))
+  if (frac != null) {
+    const bar = el('div', '', 'bar'), fill = el('i', '', frac >= 0.9 ? 'hot' : '')
+    fill.style.width = Math.min(100, Math.round(frac * 100)) + '%'
+    bar.append(fill)
+    c.append(bar)
+  }
+  return c
+}
+function drawMeters(s) {
+  const y = s.system || {}, cards = [meterCard('Uptime', dur(y.uptime || 0), s.name + ' · ' + (y.os || ''))]
+  if (y.memAll) cards.push(meterCard('Memory', Math.round(y.memUsed / y.memAll * 100) + '%', bytes(y.memUsed) + ' of ' + bytes(y.memAll), y.memUsed / y.memAll))
+  if (y.diskAll) cards.push(meterCard('Storage', Math.round(y.diskUsed / y.diskAll * 100) + '%', bytes(y.diskUsed) + ' of ' + bytes(y.diskAll), y.diskUsed / y.diskAll))
+  cards.push(meterCard('Processor', (y.cores || 0) + (y.cores === 1 ? ' core' : ' cores'), y.host || ''))
+  cards.push(meterCard('DNS queries', (s.asked || 0).toLocaleString(), (s.blocked || 0).toLocaleString() + ' blocked (' + (s.asked ? Math.round(s.blocked / s.asked * 100) : 0) + '%)', s.asked ? s.blocked / s.asked : 0))
+  $('meters').replaceChildren(...cards)
+}
+
 async function refresh() {
   const s = now = await call('state'), p = s.pending
   $('gate').hidden = true
@@ -389,7 +428,8 @@ async function refresh() {
     return li
   }))
   if (!(s.recent || []).length) $('recent').replaceChildren(el('li', 'Nothing looked up yet.', 'soft'))
-  const calm = JSON.stringify({ ...s, open: 0, pending: 0, asked: 0, blocked: 0, recent: 0 })
+  drawMeters(s)
+  const calm = JSON.stringify({ ...s, open: 0, pending: 0, asked: 0, blocked: 0, recent: 0, system: 0 })
   if (calm !== drawn) draw(s) // otherwise leave the buttons alone, someone may be about to press one
   drawn = calm
 }

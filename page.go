@@ -384,7 +384,7 @@ func (p *Page) state() any {
 	return map[string]any{"links": links, "alerts": alerts, "popups": !s.NoPopups, "files": !s.NoFiles, "inbox": p.w.inbox,
 		"startup": startsUp(), "browsers": s.Trusted != "" && s.Trusted == thumb(s.CACert), "takeover": me.Backup && !s.Thumper && alone, "exit": s.Exit, "paused": s.Paused, "proxy": p.w.proxy, "resolver": s.Resolver, "ads": s.Ads,
 		"offers": map[string]any{"exit": s.ExitOn, "filter": s.FilterOn, "upstream": s.Upstream},
-		"asked":  d.asked, "blocked": d.blocked, "sites": len(d.sites), "recent": d.recent,
+		"asked":  d.asked, "blocked": d.blocked, "sites": len(d.sites), "recent": d.recent, "system": systemInfo(d.dir),
 		"services": services, "name": s.Name, "key": s.key(), "thumper": s.Thumper, "reach": s.Reach, "port": p.w.port, "zone": zone,
 		"network": n, "open": open, "pending": p.w.waiting(), "health": checks}
 }

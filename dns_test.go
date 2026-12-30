@@ -79,6 +79,35 @@ func TestFilter(t *testing.T) {
 	}
 }
 
+// TestExceptions covers the AdGuard-style additions: @@ exceptions in a list un-block a site, wildcard
+// rules block subdomains, and a user rule written in AdGuard syntax is cleaned to a plain domain.
+func TestExceptions(t *testing.T) {
+	dir := t.TempDir()
+	store, err := openStore(dir, "KARL_VALPO")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "list-ads.txt"), []byte("||bad.example^\n||ads.good.example^\n@@||good.example^\n*.wild.example\n"), 0o600)
+	d := newDNS(store, dir)
+	d.readLists()
+	ads := Ads{On: true}
+	for site, want := range map[string]bool{
+		"bad.example": true, "sub.bad.example": true,
+		"good.example": false, "ads.good.example": false, // exception on the parent wins over the block
+		"sub.wild.example": true, "other.example": false,
+	} {
+		if got := d.isBlocked(site, ads); got != want {
+			t.Errorf("%s: blocked=%v, want %v", site, got, want)
+		}
+	}
+	if err := d.setAds(Ads{On: true, Block: []string{"||ads.example.com^"}, Allow: []string{"*.safe.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, a := d.store.get().Ads.Block, d.store.get().Ads.Allow; b[0] != "ads.example.com" || a[0] != "safe.example" {
+		t.Errorf("rules cleaned to block %q, allow %q", b, a)
+	}
+}
+
 func TestOwnNames(t *testing.T) {
 	d := testDNS(t)
 	if got := ask(t, d, "ip4", "karl-valpo.snadworm46797.scales"); got != "missing" {

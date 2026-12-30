@@ -22,7 +22,35 @@ var (
 	loadIcon   = syscall.NewLazyDLL("user32.dll").NewProc("LoadIconW")
 	trayIcon   = syscall.NewLazyDLL("shell32.dll").NewProc("Shell_NotifyIconW")
 	setOption  = syscall.NewLazyDLL("wininet.dll").NewProc("InternetSetOptionW")
+	memStatus  = syscall.NewLazyDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
+	diskSpace  = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDiskFreeSpaceExW")
 )
+
+// sysMem reports used and total physical memory, for the Health page. Zeroes mean it couldn't be read.
+func sysMem() (used, all uint64) {
+	var m struct {
+		length, load                                                       uint32
+		total, avail, totalPage, availPage, totalVirt, availVirt, availExt uint64
+	}
+	m.length = uint32(unsafe.Sizeof(m))
+	if ok, _, _ := memStatus.Call(uintptr(unsafe.Pointer(&m))); ok == 0 {
+		return 0, 0
+	}
+	return m.total - m.avail, m.total
+}
+
+// sysDisk reports used and total bytes of the drive that holds dir.
+func sysDisk(dir string) (used, all uint64) {
+	p, err := syscall.UTF16PtrFromString(dir)
+	if err != nil {
+		return 0, 0
+	}
+	var free, total, totalFree uint64
+	if ok, _, _ := diskSpace.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&free)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&totalFree))); ok == 0 {
+		return 0, 0
+	}
+	return total - totalFree, total
+}
 
 // checkPassword lets Windows check the password of the account that runs Burrow. It is never saved or logged.
 func checkPassword(password string) (bool, error) {

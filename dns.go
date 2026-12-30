@@ -66,6 +66,7 @@ type DNS struct {
 
 	mu      sync.Mutex
 	sites   map[string]struct{}
+	allow   map[string]struct{} // @@ exception rules from lists, which un-block a site
 	cache   map[string]kept
 	idle    []net.Conn
 	asked   int
@@ -103,10 +104,15 @@ func listLink(name string) string {
 	return name
 }
 
-// readList understands the usual kinds of lists: "0.0.0.0 site", "||site^" and one site per line.
-func readList(r io.Reader, found func(site string)) {
+// readList understands hosts lines ("0.0.0.0 site"), AdGuard-style rules (||site^, @@||site^ to allow,
+// *.site and .site) and one site per line. allow is set for an exception rule that un-blocks a site.
+func readList(r io.Reader, found func(site string, allow bool)) {
 	for lines := bufio.NewScanner(r); lines.Scan(); {
-		text, _, _ := strings.Cut(lines.Text(), "#")
+		line := strings.TrimSpace(lines.Text())
+		if line == "" || line[0] == '#' || line[0] == '!' { // blank or a comment
+			continue
+		}
+		text, _, _ := strings.Cut(line, "#")
 		words := strings.Fields(strings.ToLower(text))
 		if len(words) == 2 && (words[0] == "0.0.0.0" || words[0] == "127.0.0.1") {
 			words = words[1:]
@@ -114,30 +120,47 @@ func readList(r io.Reader, found func(site string)) {
 		if len(words) != 1 {
 			continue
 		}
-		site := words[0]
-		if rest, ok := strings.CutPrefix(site, "||"); ok {
-			if site, ok = strings.CutSuffix(rest, "^"); !ok {
-				continue // a rule for part of a site, which DNS can't do
-			}
-		}
-		if _, err := netip.ParseAddr(site); err != nil && siteRule.MatchString(site) {
-			found(site)
+		if site, allow, ok := ruleSite(words[0]); ok {
+			found(site, allow)
 		}
 	}
 }
 
+// ruleSite reads a plain domain out of an AdGuard-style rule. allow is set for an @@ exception. ok is false
+// for an IP, an empty name, or a rule with options, a path or a mid-name wildcard that plain DNS can't honour.
+func ruleSite(rule string) (site string, allow, ok bool) {
+	rule, allow = strings.CutPrefix(rule, "@@")
+	if strings.ContainsAny(rule, "$/?*") && !strings.HasPrefix(rule, "*.") {
+		return "", false, false
+	}
+	rule = strings.TrimPrefix(rule, "||")
+	rule = strings.TrimSuffix(rule, "^")
+	rule = strings.TrimPrefix(rule, "*.")
+	rule = strings.TrimPrefix(rule, ".")
+	if _, err := netip.ParseAddr(rule); err == nil || !siteRule.MatchString(rule) {
+		return "", false, false
+	}
+	return rule, allow, true
+}
+
 func (d *DNS) readLists() {
-	sites := map[string]struct{}{}
+	sites, allow := map[string]struct{}{}, map[string]struct{}{}
 	for _, name := range d.store.get().Ads.Lists {
 		file, err := os.Open(d.listFile(name))
 		if err != nil {
 			continue // not downloaded yet
 		}
-		readList(file, func(site string) { sites[site] = struct{}{} })
+		readList(file, func(site string, ex bool) {
+			if ex {
+				allow[site] = struct{}{}
+			} else {
+				sites[site] = struct{}{}
+			}
+		})
 		file.Close()
 	}
 	d.mu.Lock()
-	d.sites = sites
+	d.sites, d.allow = sites, allow
 	d.mu.Unlock()
 }
 
@@ -157,7 +180,7 @@ func (d *DNS) fetchLists() error {
 		text, err := io.ReadAll(io.LimitReader(r.Body, 50_000_000))
 		r.Body.Close()
 		count := 0
-		readList(bytes.NewReader(text), func(string) { count++ })
+		readList(bytes.NewReader(text), func(string, bool) { count++ })
 		if err != nil || r.StatusCode != 200 || count == 0 {
 			trouble = Problem(fmt.Sprintf("Bad spice. No sites were found in the blocklist %s, so it is not used.", name))
 			continue
@@ -202,14 +225,15 @@ func (d *DNS) setAds(a Ads) error {
 		}
 	}
 	for _, sites := range [][]string{a.Allow, a.Block} {
-		for i, site := range sites {
-			site = strings.ToLower(strings.TrimSpace(site))
+		for i, raw := range sites {
+			site := strings.ToLower(strings.TrimSpace(raw))
 			site = strings.TrimPrefix(strings.TrimPrefix(site, "https://"), "http://")
 			site, _, _ = strings.Cut(site, "/")
-			if !siteRule.MatchString(site) {
-				return Problem("Only sand under that name. Write sites like example.com, one per line.")
+			host, _, ok := ruleSite(site)
+			if !ok {
+				return Problem("Only sand under that name. Write sites like example.com or a rule like ||ads.example.com^, one per line.")
 			}
-			sites[i] = site
+			sites[i] = host
 		}
 	}
 	return d.store.change(func(s *Settings) error { s.Ads = a; return nil })
@@ -222,9 +246,10 @@ func (d *DNS) isBlocked(site string, ads Ads) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	found := false
-	// A rule for a site covers everything below it. A rule of your own to allow always wins.
+	// A rule for a site covers everything below it. An allow rule — your own, or an @@ exception in a
+	// list — always wins, as in AdGuard.
 	for level := site; strings.Contains(level, "."); _, level, _ = strings.Cut(level, ".") {
-		if slices.Contains(ads.Allow, level) {
+		if _, ok := d.allow[level]; ok || slices.Contains(ads.Allow, level) {
 			return false
 		}
 		_, listed := d.sites[level]
