@@ -265,6 +265,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflo
           <button id="phoneCert">Trust services in the phone's own browser</button>
         </div>
       </section>
+      <p id="thumperElsewhere" class="soft" hidden>More settings — your Thumper's address, connection port and recovery file — live on the Thumper, the always-on device that runs your network.</p>
       <section id="thumperOnly">
         <h2>Recovery file</h2>
         <p>If this device breaks, the file and your owner code bring your Thumper back on another one. Keep the file on a different device.</p>
@@ -387,6 +388,7 @@ async function refresh() {
     li.append(el('span', l.site, 'grow'), el('span', l.who, 'soft'), el('span', l.blocked ? 'blocked' : 'allowed', l.blocked ? 'wrong' : 'on'))
     return li
   }))
+  if (!(s.recent || []).length) $('recent').replaceChildren(el('li', 'Nothing looked up yet.', 'soft'))
   const calm = JSON.stringify({ ...s, open: 0, pending: 0, asked: 0, blocked: 0, recent: 0 })
   if (calm !== drawn) draw(s) // otherwise leave the buttons alone, someone may be about to press one
   drawn = calm
@@ -397,6 +399,7 @@ function draw(s) {
   $('alone').hidden = !!s.network
   $('together').hidden = $('leave').hidden = $('renameWhy').hidden = !s.network
   $('welcome').hidden = $('linking').hidden = $('thumperOnly').hidden = !s.thumper
+  $('thumperElsewhere').hidden = !s.network || s.thumper
   drawLinks(s)
   $('zone').textContent = s.zone
   $('silent').hidden = !s.takeover
@@ -455,6 +458,7 @@ function draw(s) {
     li.append(el('span', new Date(a.at).toLocaleString(), 'soft'), el('span', a.text, 'grow ' + (a.ok ? 'on' : 'wrong')))
     return li
   }))
+  if (!(s.alerts || []).length) $('alerts').replaceChildren(el('li', 'No alerts yet. Burrow tells you here when a Thumper or service stops.', 'soft'))
   $('files').checked = s.files
   $('inbox').textContent = s.inbox
   $('startup').checked = s.startup
@@ -709,7 +713,10 @@ async function listPods() {
     if (!runs) button('Remove', 'remove', `Remove the container ${c.name}? What it saved inside itself is lost. Its volumes stay.`)
     return li
   }))
-  if (!containers.length) return 'There are no containers on this device yet.'
+  if (!containers.length) {
+    $('pods').replaceChildren(el('li', 'No containers on this device yet. Add one below.', 'soft'))
+    return 'There are no containers on this device yet.'
+  }
 }
 click('podList', listPods)
 submit('podForm', async () => {
