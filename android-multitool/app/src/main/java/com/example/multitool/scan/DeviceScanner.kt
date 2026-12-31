@@ -1,0 +1,122 @@
+package com.example.multitool.scan
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.wifi.WifiManager
+import android.os.Build
+
+/**
+ * Passive environment scanner. Listens for Bluetooth-LE advertisements and
+ * Wi-Fi access points around the phone, remembers what it has seen before,
+ * and flags anything new/unknown. This is awareness of your own surroundings
+ * and network — it only reads broadcast beacons; it never connects to,
+ * impersonates, or interferes with any device.
+ */
+data class SeenDevice(
+    val kind: Kind,
+    val id: String,           // BLE MAC or Wi-Fi BSSID
+    val label: String,        // device/AP name if advertised
+    var rssi: Int,
+    val firstSeen: Long,
+    var lastSeen: Long,
+    var isNew: Boolean
+) {
+    enum class Kind { BLE, WIFI }
+}
+
+class DeviceScanner(private val context: Context) {
+
+    interface Listener {
+        fun onUpdate(device: SeenDevice)
+    }
+
+    private val known = HashMap<String, SeenDevice>()
+    private var listener: Listener? = null
+
+    fun setListener(l: Listener) { listener = l }
+
+    /** Seed the known-set from storage so previously-seen devices aren't flagged as new. */
+    fun seedKnown(devices: List<SeenDevice>) {
+        devices.forEach { known[it.id] = it.copy(isNew = false) }
+    }
+
+    private fun record(kind: SeenDevice.Kind, id: String, label: String, rssi: Int) {
+        val now = System.currentTimeMillis()
+        val existing = known[id]
+        val dev = if (existing == null) {
+            SeenDevice(kind, id, label, rssi, now, now, isNew = true).also { known[id] = it }
+        } else {
+            existing.rssi = rssi
+            existing.lastSeen = now
+            existing.isNew = false
+            existing
+        }
+        listener?.onUpdate(dev)
+    }
+
+    // ---- BLE ----
+    private var bleCallback: ScanCallback? = null
+
+    @SuppressLint("MissingPermission") // caller must hold BLUETOOTH_SCAN / location
+    fun startBle() {
+        if (!hasBlePermission()) return
+        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
+        val scanner = mgr.adapter?.bluetoothLeScanner ?: return
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val name = result.scanRecord?.deviceName ?: result.device.name ?: "(unknown)"
+                record(SeenDevice.Kind.BLE, result.device.address, name, result.rssi)
+            }
+        }
+        bleCallback = cb
+        scanner.startScan(cb)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopBle() {
+        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
+        bleCallback?.let { mgr.adapter?.bluetoothLeScanner?.stopScan(it) }
+        bleCallback = null
+    }
+
+    // ---- Wi-Fi ----
+    private var wifiReceiver: android.content.BroadcastReceiver? = null
+
+    @SuppressLint("MissingPermission")
+    fun startWifi() {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        val rx = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                runCatching {
+                    wifi.scanResults.forEach { ap ->
+                        val label = ap.SSID.ifBlank { "(hidden)" }
+                        record(SeenDevice.Kind.WIFI, ap.BSSID, label, ap.level)
+                    }
+                }
+            }
+        }
+        wifiReceiver = rx
+        context.registerReceiver(rx, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
+        @Suppress("DEPRECATION")
+        wifi.startScan()
+    }
+
+    fun stopWifi() {
+        wifiReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+        wifiReceiver = null
+    }
+
+    private fun hasBlePermission(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            Manifest.permission.BLUETOOTH_SCAN else Manifest.permission.ACCESS_FINE_LOCATION
+        return context.checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    fun snapshot(): List<SeenDevice> = known.values.sortedByDescending { it.lastSeen }
+}
