@@ -98,7 +98,8 @@ class DeviceScanner(private val context: Context) {
         val scanner = mgr.adapter?.bluetoothLeScanner ?: return
         val cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val name = result.scanRecord?.deviceName ?: result.device.name ?: "(unknown)"
+                val raw = result.scanRecord?.deviceName ?: result.device.name
+                val name = raw?.trim()?.ifBlank { null } ?: "(unknown)"
                 record(SeenDevice.Kind.BLE, result.device.address, name, result.rssi)
             }
         }

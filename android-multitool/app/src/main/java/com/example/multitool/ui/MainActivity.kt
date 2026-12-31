@@ -164,7 +164,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private data class DevRow(
         val title: String, val sub: String, val isNew: Boolean,
-        val ids: List<String>, val rssi: Int, val kind: SeenDevice.Kind
+        val ids: List<String>, val rssi: Int, val kind: SeenDevice.Kind,
+        val lastSeen: Long
     )
 
     private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
@@ -173,7 +174,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             rows += DevRow(
                 "BLE · ${d.label}",
                 "${d.id} · ${d.rssi} dBm · ${ago(d.lastSeen)}",
-                newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE
+                newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE, d.lastSeen
             )
         }
         val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }
@@ -187,7 +188,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                     "Wi-Fi · $ssid",
                     "${strongest.rssi} dBm$extra · ${ago(strongest.lastSeen)}",
                     aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
-                    SeenDevice.Kind.WIFI
+                    SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen }
                 )
             }
         // Hidden networks: one row each (different BSSIDs are different APs).
@@ -195,10 +196,16 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             rows += DevRow(
                 "Wi-Fi · (hidden) …${ap.id.takeLast(8)}",
                 "${ap.rssi} dBm · ${ago(ap.lastSeen)}",
-                newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI
+                newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI, ap.lastSeen
             )
         }
-        return rows.sortedByDescending { it.rssi }
+        // New first, then most-recently-seen, then strongest — so devices here *now*
+        // sit above stale ones the watch saved hours ago.
+        return rows.sortedWith(
+            compareByDescending<DevRow> { it.isNew }
+                .thenByDescending { it.lastSeen }
+                .thenByDescending { it.rssi }
+        )
     }
 
     private fun deviceRowView(r: DevRow): android.view.View {
@@ -445,6 +452,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
         newThisSession = 0
         newIds.clear()
+        reseedKnown()   // don't re-flag devices the background watch already logged
         scanner.startBle()
         scanner.startWifi()
         scanBtn.text = "Stop scan"
@@ -492,9 +500,17 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         scanBtn.text = "Scan BT + Wi-Fi"
     }
 
+    /** Merge in devices saved by the background watch so they aren't re-flagged as
+     *  new, and a later scan-save doesn't clobber what the watch found. */
+    private fun reseedKnown() {
+        scanner.seedKnown(store.loadDevices())
+        scanner.seedIgnored(store.loadIgnored())
+    }
+
     override fun onResume() {
         super.onResume()
         NfcReader.enableForeground(this)
+        reseedKnown()
         refreshStatus()
         renderDevices()
         renderWallet()

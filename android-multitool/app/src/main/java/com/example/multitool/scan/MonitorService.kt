@@ -26,11 +26,16 @@ class MonitorService : Service() {
         const val CHANNEL_ONGOING = "monitor_ongoing"
         const val CHANNEL_ALERTS = "monitor_alerts"
         const val ONGOING_ID = 1
+        const val SUMMARY_ID = 2
+        private const val STRONG_RSSI = -65          // physically very close
+        private const val PERSIST_MS = 3 * 60_000L   // still around after a few minutes
         @Volatile var running = false
     }
 
     private lateinit var scanner: DeviceScanner
     private lateinit var store: Store
+    private val unknownIds = HashSet<String>()   // distinct unknown devices seen this session
+    private val promoted = HashSet<String>()     // ids we've already raised a single alert for
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,9 +46,7 @@ class MonitorService : Service() {
             it.seedKnown(store.loadDevices())
             it.seedIgnored(store.loadIgnored())
             it.setListener(object : DeviceScanner.Listener {
-                override fun onUpdate(device: SeenDevice) {
-                    if (device.isNew) alert(device)
-                }
+                override fun onUpdate(device: SeenDevice) { onSeen(device) }
             })
         }
         createChannels()
@@ -69,11 +72,37 @@ class MonitorService : Service() {
         super.onDestroy()
     }
 
-    private fun alert(device: SeenDevice) {
+    /**
+     * One quiet, updating summary for the running count of unknown devices (so a
+     * phone cycling its Bluetooth address can't spam you), plus a single loud
+     * alert only for a device that's physically close or sticks around a while.
+     */
+    private fun onSeen(device: SeenDevice) {
         if (!canNotify()) return
+        if (device.isNew && unknownIds.add(device.id)) updateSummary()
+
+        val strong = device.rssi >= STRONG_RSSI
+        val persists = System.currentTimeMillis() - device.firstSeen >= PERSIST_MS
+        if ((strong || persists) && promoted.add(device.id)) alertOne(device)
+    }
+
+    private fun updateSummary() {
+        val n = unknownIds.size
+        val note = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle(if (n == 1) "1 unknown device nearby" else "$n unknown devices nearby")
+            .setContentText("Open the app to review them.")
+            .setOnlyAlertOnce(true)   // update silently after the first
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        NotificationManagerCompat.from(this).notify(SUMMARY_ID, note)
+    }
+
+    private fun alertOne(device: SeenDevice) {
+        val why = if (device.rssi >= STRONG_RSSI) "very close" else "nearby for a while"
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle("Unknown device nearby")
+            .setContentTitle("Unknown device $why")
             .setContentText("${device.label} · ${device.id} · ${device.rssi} dBm")
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
