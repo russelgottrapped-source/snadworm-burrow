@@ -74,6 +74,20 @@
             android:progressTint="@color/accent"
             android:progressBackgroundTint="@color/outline" />
 
+        <com.example.multitool.ui.Sparkline
+            android:id="@+id/sparkline"
+            android:layout_width="match_parent"
+            android:layout_height="72dp"
+            android:layout_marginTop="16dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?android:attr/textColorSecondary"
+            android:text="Signal over time (recent → right)" />
+
         <TextView
             android:id="@+id/trend"
             android:layout_width="wrap_content"

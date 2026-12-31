@@ -42,6 +42,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     private lateinit var rssiText: TextView
     private lateinit var trend: TextView
     private lateinit var meter: ProgressBar
+    private lateinit var sparkline: Sparkline
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -89,6 +90,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         rssiText = findViewById(R.id.rssi)
         trend = findViewById(R.id.trend)
         meter = findViewById(R.id.meter)
+        sparkline = findViewById(R.id.sparkline)
 
         scanner = DeviceScanner(this).also { it.setListener(this) }
     }
@@ -96,6 +98,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     override fun onResume() {
         super.onResume()
         searchStartMs = System.currentTimeMillis()
+        sparkline.clear()
         scanner.startBle(lowLatency = true)
         scanner.startWifi()
         handler.postDelayed(wifiPoke, 2000)
@@ -122,6 +125,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         lastUpdateMs = System.currentTimeMillis()
 
         meter.progress = (((smoothed + 100f) / 70f) * 100f).roundToInt().coerceIn(0, 100)
+        sparkline.push(smoothed)
         proximity.text = strengthLabel(smoothed)
         trend.text = if (first) "" else when {   // no trend until there's something to compare
             smoothed - prev > 1.5f -> "↑ warmer"
