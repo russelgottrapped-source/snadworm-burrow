@@ -136,6 +136,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     /** Age-out and precondition messaging; also self-heals the scan. */
     private fun tick() {
+        sparkline.invalidate()   // keep the time-based line scrolling even with no new reading
         val reason = whyCantSearch()
         if (reason != null) {
             scanner.stopBle()   // clear any stale scan so it restarts cleanly once fixed

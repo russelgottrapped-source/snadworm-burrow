@@ -5,9 +5,10 @@
     <uses-permission android:name="android.permission.NFC" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
-    <!-- Bluetooth LE scan (Android 12+ uses the new scan permission) -->
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
+    <!-- Bluetooth LE scan (Android 12+ uses the new scan permission). No
+         neverForLocation flag: the tracker-follow check does derive location from
+         sightings, so the flag would be inaccurate (and Android would hide beacons). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- legacy for API < 31 -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

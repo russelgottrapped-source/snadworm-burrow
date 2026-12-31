@@ -38,8 +38,8 @@ class MonitorService : Service() {
     private val unknownIds = HashSet<String>()   // distinct unknown devices seen this session
     private val promoted = HashSet<String>()     // ids we've already raised a single alert for
     private val follow = FollowDetector()
-    private var cellAt = 0L
-    private var cell: String? = null             // cached coarse location (~100 m)
+    private var locAt = 0L
+    private var loc: android.location.Location? = null   // cached last location
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -99,7 +99,8 @@ class MonitorService : Service() {
         if (device.id !in unknownIds) return
 
         // Anti-stalking: flag an unknown device that keeps following you.
-        if (follow.observe(device.id, device.rssi, System.currentTimeMillis(), coarseCell()))
+        val l = lastLoc()
+        if (follow.observe(device.id, System.currentTimeMillis(), l?.latitude, l?.longitude))
             alertFollow(device)
 
         val strong = device.rssi >= STRONG_RSSI
@@ -107,19 +108,18 @@ class MonitorService : Service() {
         if ((strong || persists) && promoted.add(device.id)) alertOne(device)
     }
 
-    /** Cached coarse location (~100 m), or null if unavailable. Read at most once a minute. */
+    /** Cached last known location, or null if unavailable. Read at most once a minute. */
     @SuppressLint("MissingPermission")
-    private fun coarseCell(): String? {
+    private fun lastLoc(): android.location.Location? {
         val now = System.currentTimeMillis()
-        if (now - cellAt < 60_000L) return cell
-        cellAt = now
-        cell = runCatching {
+        if (now - locAt < 60_000L) return loc
+        locAt = now
+        loc = runCatching {
             val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
-            val loc = lm?.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+            lm?.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
                 ?: lm?.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
-            loc?.let { "%.3f,%.3f".format(it.latitude, it.longitude) }   // ~110 m cells
         }.getOrNull()
-        return cell
+        return loc
     }
 
     private fun alertFollow(device: SeenDevice) {
