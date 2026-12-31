@@ -13,8 +13,8 @@ class Sparkline @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyle: Int = 0
 ) : View(context, attrs, defStyle) {
 
-    private val values = ArrayDeque<Float>()
-    private val maxPoints = 120                 // ~2 min at 1 Hz
+    private val points = ArrayDeque<Pair<Long, Float>>()   // (timestamp, dBm)
+    private val windowMs = 120_000L             // show the last 2 minutes
     private val minDbm = -100f
     private val maxDbm = -40f
 
@@ -32,35 +32,34 @@ class Sparkline @JvmOverloads constructor(
     }
 
     fun push(dbm: Float) {
-        values.addLast(dbm)
-        while (values.size > maxPoints) values.removeFirst()
+        val now = System.currentTimeMillis()
+        points.addLast(now to dbm)
+        while (points.isNotEmpty() && now - points.first().first > windowMs) points.removeFirst()
         invalidate()
     }
 
-    fun clear() { values.clear(); invalidate() }
+    fun clear() { points.clear(); invalidate() }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        // baseline + mid gridlines
-        canvas.drawLine(0f, h - 1, w, h - 1, gridPaint)
-        canvas.drawLine(0f, h / 2, w, h / 2, gridPaint)
-        if (values.size < 2) return
+        canvas.drawLine(0f, h - 1, w, h - 1, gridPaint)   // baseline
+        canvas.drawLine(0f, h / 2, w, h / 2, gridPaint)   // mid
+        if (points.isEmpty()) return
 
-        val n = values.size
-        val stepX = w / (maxPoints - 1)
+        val now = System.currentTimeMillis()
+        // x by TIME (now at the right edge), not by sample count — so sparse Wi-Fi
+        // readings spread out correctly instead of bunching into a dash.
+        fun x(t: Long) = w - ((now - t).toFloat() / windowMs) * w
         fun y(v: Float) = h - ((v.coerceIn(minDbm, maxDbm) - minDbm) / (maxDbm - minDbm)) * h
-        // right-align the most recent reading
-        val startX = w - (n - 1) * stepX
-        var prevX = startX
-        var prevY = y(values.first())
-        var i = 1
-        for (v in values.drop(1)) {
-            val x = startX + i * stepX
-            val yy = y(v)
-            canvas.drawLine(prevX, prevY, x, yy, linePaint)
-            prevX = x; prevY = yy; i++
+
+        var prev: Pair<Float, Float>? = null
+        for ((t, v) in points) {
+            val px = x(t); val py = y(v)
+            prev?.let { canvas.drawLine(it.first, it.second, px, py, linePaint) }
+            canvas.drawCircle(px, py, 4f, linePaint)   // show single/sparse points
+            prev = px to py
         }
     }
 }

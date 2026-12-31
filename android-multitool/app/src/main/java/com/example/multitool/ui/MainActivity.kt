@@ -475,6 +475,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     /** Lock state as a trailing " · …" fragment; empty when unknown (old cards). */
     // ---- NFC writing (your own tags) ----
     private fun writeTagDialog() {
+        if (!NfcReader.isAvailable(this)) {
+            log("Turn NFC on first (system settings) to write a tag.")
+            return
+        }
         val kinds = arrayOf("Text", "Link (URL)", "Wi-Fi network")
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Write a tag — what to store?")
@@ -559,9 +563,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val vendor = com.example.multitool.scan.Vendors.describe(d.id) ?: ""
             val mine = scanner.nameOf(d.id) ?: ""
             sb.append(listOf(
-                d.kind.name, d.id, d.label, vendor, d.rssi.toString(),
-                iso.format(Date(d.firstSeen)), iso.format(Date(d.lastSeen)), mine
-            ).joinToString(",") { csv(it) }).append("\n")
+                csv(d.kind.name), csv(d.id), csvSafe(d.label), csv(vendor), csv(d.rssi.toString()),
+                csv(iso.format(Date(d.firstSeen))), csv(iso.format(Date(d.lastSeen))), csvSafe(mine)
+            ).joinToString(",")).append("\n")
         }
         try {
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -581,13 +585,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
     }
 
-    /** CSV escaping + spreadsheet-formula neutralising (a device name is attacker-chosen). */
-    private fun csv(s: String): String {
-        // A leading =,+,-,@ can execute as a formula in Excel/Sheets — prefix with '.
-        val safe = if (s.isNotEmpty() && s[0] in "=+-@") "'$s" else s
-        return if (safe.any { it == ',' || it == '"' || it == '\n' })
-            "\"${safe.replace("\"", "\"\"")}\"" else safe
-    }
+    /** Plain CSV escaping (quotes/commas/newlines). Use for numbers, ids, timestamps. */
+    private fun csv(s: String): String =
+        if (s.any { it == ',' || it == '"' || it == '\n' }) "\"${s.replace("\"", "\"\"")}\"" else s
+
+    /** For attacker-chosen text (device names): also neutralise spreadsheet formulas so a
+     *  leading =,+,-,@ can't execute in Excel/Sheets. Numbers stay sortable. */
+    private fun csvSafe(s: String): String =
+        csv(if (s.isNotEmpty() && s[0] in "=+-@") "'$s" else s)
 
     private fun lockLabel(writable: Boolean?) = when (writable) {
         true -> " · Writable"
@@ -727,8 +732,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 intent.getParcelableExtra(android.nfc.NfcAdapter.EXTRA_TAG, android.nfc.Tag::class.java)
             else @Suppress("DEPRECATION") intent.getParcelableExtra(android.nfc.NfcAdapter.EXTRA_TAG)
             if (tag != null) {
-                log(com.example.multitool.nfc.NfcWriter.write(tag, msg))
-                cancelWrite()
+                val result = com.example.multitool.nfc.NfcWriter.write(tag, msg)
+                pendingWrite = null
+                findViewById<Button>(R.id.btnWrite).text = "Write a tag"
+                log(result)   // log AFTER resetting so the result is the message shown
                 return
             }
         }

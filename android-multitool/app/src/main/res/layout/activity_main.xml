@@ -283,7 +283,7 @@
                         android:paddingBottom="12dp"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="@color/text_secondary"
-                        android:text="Tap a card or tag to the back of the phone to read its UID, type, size and lock state and save it to your library. Read-only." />
+                        android:text="Tap a card or tag to the back of the phone to read its UID, type, size and lock state and save it to your library. Reading is view-only; use Write a tag below to write your own blank or rewritable tags." />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnNfc"
@@ -293,7 +293,7 @@
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnWrite"
-                        style="@style/Widget.Material3.Button.TonalButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"

@@ -25,14 +25,19 @@ class FollowDetector {
     private val tracks = HashMap<String, Track>()
 
     companion object {
-        private const val WINDOW_MS = 5 * 60_000L   // 5-minute buckets
-        private const val PERSIST_WINDOWS = 4        // seen in >= 4 buckets…
-        private const val PERSIST_MIN = 20L          // …spanning >= 20 minutes
+        private const val WINDOW_MS = 5 * 60_000L   // 5-minute buckets (for bookkeeping)
+        private const val MIN_PLACES = 2            // must be seen in 2+ well-apart places…
+        private const val MIN_SPAN_MIN = 10L        // …over at least 10 minutes
     }
 
     /**
      * Record a sighting. [cell] is a coarse location tag (~100 m) or null if unknown.
      * Returns true the first time this device qualifies as a likely follower.
+     *
+     * We require movement across 2+ distinct locations over >=10 min. Pure "stayed
+     * in range a long time" is deliberately NOT enough — otherwise a neighbour's TV
+     * you sit near would false-alarm. If location is unavailable we never alert
+     * (better silent than crying wolf).
      */
     fun observe(id: String, rssi: Int, now: Long, cell: String?): Boolean {
         val t = tracks.getOrPut(id) { Track(firstSeen = now, lastSeen = now, bestRssi = rssi) }
@@ -43,15 +48,13 @@ class FollowDetector {
 
         if (t.alerted) return false
         val spanMin = (t.lastSeen - t.firstSeen) / 60_000L
-        val movedWithYou = t.cells.size >= 2                       // seen in 2+ places (strong signal)
-        val persistent = t.windows.size >= PERSIST_WINDOWS && spanMin >= PERSIST_MIN
-        return if (movedWithYou || persistent) { t.alerted = true; true } else false
+        val movedWithYou = t.cells.size >= MIN_PLACES && spanMin >= MIN_SPAN_MIN
+        return if (movedWithYou) { t.alerted = true; true } else false
     }
 
     /** Why this device was flagged, for the alert text. */
     fun reason(id: String): String {
-        val t = tracks[id] ?: return "seen repeatedly"
-        return if (t.cells.size >= 2) "seen in ${t.cells.size} different places"
-        else "around you for ${(t.lastSeen - t.firstSeen) / 60_000L}+ min"
+        val t = tracks[id] ?: return "seen in several places"
+        return "seen in ${t.cells.size} places over ${(t.lastSeen - t.firstSeen) / 60_000L}+ min"
     }
 }

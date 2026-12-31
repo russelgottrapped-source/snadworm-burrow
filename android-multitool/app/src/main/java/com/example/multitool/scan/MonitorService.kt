@@ -59,7 +59,16 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
-            startForeground(ONGOING_ID, ongoingNotification())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Declare location only when we actually hold it, so a user who granted
+                // nearby-devices but not location still gets the BLE watch.
+                var type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                if (hasFineLocation())
+                    type = type or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                startForeground(ONGOING_ID, ongoingNotification(), type)
+            } else {
+                startForeground(ONGOING_ID, ongoingNotification())
+            }
             scanner.startBle()
             running = true
         } catch (t: Throwable) {
@@ -155,6 +164,10 @@ class MonitorService : Service() {
             .setContentText("Scanning Bluetooth in the background.")
             .setOngoing(true)
             .build()
+
+    private fun hasFineLocation(): Boolean =
+        checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun canNotify(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
