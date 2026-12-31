@@ -45,6 +45,7 @@ class MonitorService : Service() {
         scanner = DeviceScanner(this).also {
             it.seedKnown(store.loadDevices())
             it.seedIgnored(store.loadIgnored())
+            it.seedNamed(store.loadNamed())
             it.setListener(object : DeviceScanner.Listener {
                 override fun onUpdate(device: SeenDevice) { onSeen(device) }
             })

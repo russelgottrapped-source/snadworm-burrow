@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             it.setListener(this)
             it.seedKnown(store.loadDevices())
             it.seedIgnored(store.loadIgnored())
+            it.seedNamed(store.loadNamed())
         }
         logView = findViewById(R.id.log)
         statusView = findViewById(R.id.status)
@@ -144,12 +145,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 })
             }
         }
-        // Let the user get ignored devices back.
+        // Let the user bring back ignored devices, one at a time.
         val ignored = store.loadIgnored()
         if (ignored.isNotEmpty()) {
-            deviceListView.addView(listActionButton("Un-ignore all") {
-                ignored.forEach { scanner.unignore(it); store.removeIgnored(it) }
-                renderDevices(); refreshStatus()
+            deviceListView.addView(listActionButton("Manage ignored (${ignored.size})") {
+                manageIgnored()
             })
         }
     }
@@ -171,9 +171,12 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
         val rows = ArrayList<DevRow>()
         snap.filter { it.kind == SeenDevice.Kind.BLE }.forEach { d ->
+            val mine = scanner.nameOf(d.id)
+            val title = if (mine != null) "★ $mine" else "BLE · ${d.label}"
+            val vendor = com.example.multitool.scan.Vendors.describe(d.id)?.let { "$it · " } ?: ""
             rows += DevRow(
-                "BLE · ${d.label}",
-                "${d.id} · ${d.rssi} dBm · ${ago(d.lastSeen)}",
+                title,
+                "$vendor${d.rssi} dBm · ${ago(d.lastSeen)}",
                 newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE, d.lastSeen
             )
         }
@@ -184,18 +187,20 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             .forEach { (ssid, aps) ->
                 val strongest = aps.maxByOrNull { it.rssi } ?: return@forEach
                 val extra = if (aps.size > 1) " · ${aps.size} APs" else ""
+                val vendor = com.example.multitool.scan.Vendors.describe(strongest.id)?.let { "$it · " } ?: ""
                 rows += DevRow(
                     "Wi-Fi · $ssid",
-                    "${strongest.rssi} dBm$extra · ${ago(strongest.lastSeen)}",
+                    "$vendor${strongest.rssi} dBm$extra · ${ago(strongest.lastSeen)}",
                     aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
                     SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen }
                 )
             }
         // Hidden networks: one row each (different BSSIDs are different APs).
         wifi.filter { it.label == "(hidden)" }.forEach { ap ->
+            val vendor = com.example.multitool.scan.Vendors.describe(ap.id)?.let { "$it · " } ?: ""
             rows += DevRow(
                 "Wi-Fi · (hidden) …${ap.id.takeLast(8)}",
-                "${ap.rssi} dBm · ${ago(ap.lastSeen)}",
+                "$vendor${ap.rssi} dBm · ${ago(ap.lastSeen)}",
                 newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI, ap.lastSeen
             )
         }
@@ -225,8 +230,73 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
         row.addView(info)
         row.addView(compactButton("Locate") { startLocate(r) })
-        row.addView(compactButton("Ignore") { ignoreDevices(r) })
+        val more = compactButton("⋯") {}
+        more.setOnClickListener { rowMenu(more, r) }
+        row.addView(more)
         return row
+    }
+
+    /** Per-row overflow: name a device as your own (allowlist) or ignore it. */
+    private fun rowMenu(anchor: android.view.View, r: DevRow) {
+        val named = r.ids.any { scanner.nameOf(it) != null }
+        val menu = android.widget.PopupMenu(this, anchor)
+        if (named) {
+            menu.menu.add("Rename")
+            menu.menu.add("Forget (not mine)")
+        } else {
+            menu.menu.add("Name as mine")
+        }
+        menu.menu.add("Ignore")
+        menu.setOnMenuItemClickListener { item ->
+            when (item.title) {
+                "Name as mine", "Rename" -> nameDeviceDialog(r)
+                "Forget (not mine)" -> {
+                    r.ids.forEach { scanner.setName(it, ""); store.setName(it, "") }
+                    renderDevices()
+                }
+                "Ignore" -> ignoreDevices(r)
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun nameDeviceDialog(r: DevRow) {
+        val current = r.ids.firstNotNullOfOrNull { scanner.nameOf(it) } ?: ""
+        val input = android.widget.EditText(this).apply {
+            setText(current); hint = "e.g. My earbuds, My router"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Name this as your device")
+            .setMessage("Your own devices are kept in an allowlist and never flagged as unknown.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                r.ids.forEach { scanner.setName(it, name); store.setName(it, name) }
+                renderDevices(); refreshStatus()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** List ignored devices so the user can bring back one at a time. */
+    private fun manageIgnored() {
+        val ids = store.loadIgnored().toList()
+        if (ids.isEmpty()) return
+        val labels = ids.map { id -> scanner.nameOf(id) ?: id }.toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Ignored devices — tap to restore")
+            .setItems(labels) { _, which ->
+                val id = ids[which]
+                scanner.unignore(id); store.removeIgnored(id)
+                renderDevices(); refreshStatus()
+            }
+            .setNeutralButton("Restore all") { _, _ ->
+                ids.forEach { scanner.unignore(it); store.removeIgnored(it) }
+                renderDevices(); refreshStatus()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun startLocate(r: DevRow) {
@@ -505,6 +575,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun reseedKnown() {
         scanner.seedKnown(store.loadDevices())
         scanner.seedIgnored(store.loadIgnored())
+        scanner.seedNamed(store.loadNamed())
     }
 
     override fun onResume() {

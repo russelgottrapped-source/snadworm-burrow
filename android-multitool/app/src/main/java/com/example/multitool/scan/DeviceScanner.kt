@@ -39,7 +39,12 @@ class DeviceScanner(private val context: Context) {
     private val known = HashMap<String, SeenDevice>()
     private val knownNames = HashSet<String>()   // names seen before, to tame MAC randomization
     private val ignored = HashSet<String>()       // ids the user hid
+    private val named = HashMap<String, String>() // user's own devices (allowlist): id -> name
     private var listener: Listener? = null
+
+    fun seedNamed(m: Map<String, String>) { named.putAll(m) }
+    fun setName(id: String, name: String) { if (name.isBlank()) named.remove(id) else named[id] = name }
+    fun nameOf(id: String): String? = named[id]
 
     fun setListener(l: Listener) { listener = l }
 
@@ -67,14 +72,17 @@ class DeviceScanner(private val context: Context) {
     private fun record(kind: SeenDevice.Kind, id: String, label: String, rssi: Int) {
         if (ignored.contains(id)) return
         val now = System.currentTimeMillis()
-        val named = meaningful(label)
+        val hasName = meaningful(label)
         val existing = known[id]
         val dev = if (existing == null) {
             // Bluetooth only: if we've seen this exact name before, don't cry wolf —
             // phones rotate their BT address for privacy. For Wi-Fi a new BSSID is
             // always flagged, so a rogue AP reusing a known SSID still shows up.
-            val isNew = if (kind == SeenDevice.Kind.BLE)
-                !(named && knownNames.contains(label)) else true
+            val isNew = when {
+                named.containsKey(id) -> false                      // your own device, never "unknown"
+                kind == SeenDevice.Kind.BLE -> !(hasName && knownNames.contains(label))
+                else -> true
+            }
             SeenDevice(kind, id, label, rssi, now, now, isNew).also { known[id] = it }
         } else {
             existing.rssi = rssi
@@ -82,7 +90,7 @@ class DeviceScanner(private val context: Context) {
             existing.isNew = false
             existing
         }
-        if (named && kind == SeenDevice.Kind.BLE) knownNames.add(label)
+        if (hasName && kind == SeenDevice.Kind.BLE) knownNames.add(label)
         listener?.onUpdate(dev)
     }
 

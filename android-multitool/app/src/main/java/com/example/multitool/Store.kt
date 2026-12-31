@@ -98,6 +98,18 @@ class Store(context: Context) {
         prefs.edit().putString("cards", out.toString()).apply()
     }
 
+    // ---- "My devices" allowlist (user-named, never flagged as unknown) ----
+    fun loadNamed(): Map<String, String> {
+        val o = JSONObject(prefs.getString("named", "{}"))
+        return o.keys().asSequence().associateWith { o.getString(it) }
+    }
+
+    fun setName(id: String, name: String) {
+        val o = JSONObject(prefs.getString("named", "{}"))
+        if (name.isBlank()) o.remove(id) else o.put(id, name)
+        prefs.edit().putString("named", o.toString()).apply()
+    }
+
     // ---- Ignored devices (user-hidden from the scanner) ----
     fun loadIgnored(): Set<String> {
         val arr = JSONArray(prefs.getString("ignored", "[]"))
