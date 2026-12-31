@@ -59,7 +59,9 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
     }
 
-    private val staleMs get() = if (targetKind == SeenDevice.Kind.WIFI) 45_000L else 6_000L
+    // Wi-Fi scans get throttled/refused by Android, so allow for a couple of
+    // missed refreshes (~100s) before declaring a network lost. BLE streams, so 6s.
+    private val staleMs get() = if (targetKind == SeenDevice.Kind.WIFI) 100_000L else 6_000L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

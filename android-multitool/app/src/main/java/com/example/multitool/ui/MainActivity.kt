@@ -113,6 +113,12 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         findViewById<Button>(R.id.btnIr).isEnabled = IrRemote.hasEmitter(this)
         findViewById<Button>(R.id.btnHid).isEnabled = HidTool.isSupported()
 
+        // Tell the user up front, on the tile, when a tool can't run on this phone.
+        findViewById<TextView>(R.id.tileIrSub).text =
+            if (IrRemote.hasEmitter(this)) "Universal codes" else "Not on this phone"
+        findViewById<TextView>(R.id.tileHidSub).text =
+            if (HidTool.isSupported()) "Keystroke script" else "Not on this phone"
+
         updateNfcBtn()
 
         refreshStatus()
@@ -187,8 +193,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         // Hidden networks: one row each (different BSSIDs are different APs).
         wifi.filter { it.label == "(hidden)" }.forEach { ap ->
             rows += DevRow(
-                "Wi-Fi · (hidden)",
-                "${ap.id} · ${ap.rssi} dBm · ${ago(ap.lastSeen)}",
+                "Wi-Fi · (hidden) …${ap.id.takeLast(8)}",
+                "${ap.rssi} dBm · ${ago(ap.lastSeen)}",
                 newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI
             )
         }
@@ -279,7 +285,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 val title = if (c.label.isNotBlank()) c.label else c.uid
                 val type = c.tagType.ifBlank { c.tech.joinToString(", ") }
                 val size = if (c.size > 0) " · ${c.size} B" else ""
-                text = "$title\n$type$size · ${lockLabel(c.writable)}\n${dateFmt.format(Date(c.at))}"
+                text = "$title\n$type$size${lockLabel(c.writable)}\n${dateFmt.format(Date(c.at))}"
             }
             row.addView(info)
             row.addView(compactButton("Rename") { renameDialog(c) })
@@ -378,10 +384,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             .isAppearanceLightStatusBars = false
     }
 
+    /** Lock state as a trailing " · …" fragment; empty when unknown (old cards). */
     private fun lockLabel(writable: Boolean?) = when (writable) {
-        true -> "Writable"
-        false -> "Locked (read-only)"
-        null -> "No NDEF"
+        true -> " · Writable"
+        false -> " · Locked (read-only)"
+        null -> ""
     }
 
     private fun hint(s: String) = TextView(this).apply { text = s; textSize = 13f }
@@ -501,7 +508,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             store.saveCard(card)
             val type = card.tagType.ifBlank { card.techList.joinToString(", ") }
             val size = if (card.maxSizeBytes > 0) ", ${card.maxSizeBytes} B" else ""
-            log("Card saved: UID ${card.uid}\n  $type$size · ${lockLabel(card.writable)}" +
+            log("Card saved: UID ${card.uid}\n  $type$size${lockLabel(card.writable)}" +
                     (card.ndefText?.let { "\n  NDEF: $it" } ?: ""))
             refreshStatus()
             renderWallet()
