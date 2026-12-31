@@ -112,7 +112,9 @@ class DeviceScanner(private val context: Context) {
         val cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val raw = result.scanRecord?.deviceName ?: result.device.name
-                val name = raw?.trim()?.ifBlank { null } ?: "(unknown)"
+                // Prefer the advertised name; else a recognised tracker brand; else unknown.
+                val name = raw?.trim()?.ifBlank { null }
+                    ?: trackerBrand(result.scanRecord) ?: "(unknown)"
                 record(SeenDevice.Kind.BLE, result.device.address, name, result.rssi)
             }
         }
@@ -168,6 +170,24 @@ class DeviceScanner(private val context: Context) {
     fun stopWifi() {
         wifiReceiver?.let { runCatching { context.unregisterReceiver(it) } }
         wifiReceiver = null
+    }
+
+    /** Recognise common tracker advertisements (same signatures AirGuard uses). */
+    private fun trackerBrand(rec: android.bluetooth.le.ScanRecord?): String? {
+        if (rec == null) return null
+        rec.getManufacturerSpecificData(0x004C)?.let { d ->
+            if (d.size >= 2 && d[0] == 0x12.toByte() && d[1] == 0x19.toByte()) return "Apple Find My"
+        }
+        rec.serviceData?.forEach { (uuid, data) ->
+            val u = uuid.uuid.toString().lowercase()
+            when {
+                u.startsWith("0000fd5a") -> return "Samsung SmartTag"
+                u.startsWith("0000feaa") && data.isNotEmpty() &&
+                    (data[0].toInt() and 0xFE) == 0x40 -> return "Google Find My"
+                u.startsWith("0000feed") -> return "Tile"
+            }
+        }
+        return null
     }
 
     private fun hasBlePermission(): Boolean {

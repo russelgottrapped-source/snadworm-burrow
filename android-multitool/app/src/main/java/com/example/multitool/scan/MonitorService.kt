@@ -122,16 +122,27 @@ class MonitorService : Service() {
         startLocationUpdates()
     }
 
-    /** Filters for common tracker signatures — also what lets the scan run screen-off. */
+    /**
+     * Filters for the actual tracker advertisements (signatures per AirGuard) — also
+     * what lets the scan keep running with the screen off. Matched on service DATA
+     * (not just the UUID), and Apple narrowed to Find My so ordinary iPhones/AirPods
+     * don't trip it.
+     */
     private fun trackerFilters(): List<ScanFilter> {
-        fun mfr(id: Int) = ScanFilter.Builder().setManufacturerData(id, ByteArray(0)).build()
-        fun svc(u: String) = ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(u)).build()
+        fun uuid(s: String) = ParcelUuid.fromString(s)
         return listOf(
-            mfr(0x004C),                                   // Apple (AirTag / Find My)
-            mfr(0x0075),                                   // Samsung (SmartTag)
-            svc("0000feed-0000-1000-8000-00805f9b34fb"),   // Tile
-            svc("0000fe2c-0000-1000-8000-00805f9b34fb"),   // Google Fast Pair / Find My Device
-            svc("0000feaa-0000-1000-8000-00805f9b34fb")    // Eddystone-type beacons
+            // Apple Find My only: manufacturer 0x004C, data 0x12 0x19
+            ScanFilter.Builder().setManufacturerData(0x004C,
+                byteArrayOf(0x12, 0x19), byteArrayOf(0xFF.toByte(), 0xFF.toByte())).build(),
+            // Samsung SmartTag: service FD5A, data 0x10 mask 0xF8
+            ScanFilter.Builder().setServiceData(uuid("0000fd5a-0000-1000-8000-00805f9b34fb"),
+                byteArrayOf(0x10), byteArrayOf(0xF8.toByte())).build(),
+            // Google Find My Device: service FEAA, data 0x40 mask 0xFE (also matches 0x41)
+            ScanFilter.Builder().setServiceData(uuid("0000feaa-0000-1000-8000-00805f9b34fb"),
+                byteArrayOf(0x40), byteArrayOf(0xFE.toByte())).build(),
+            // Tile: service FEED, data 0x02 0x00
+            ScanFilter.Builder().setServiceData(uuid("0000feed-0000-1000-8000-00805f9b34fb"),
+                byteArrayOf(0x02, 0x00)).build()
         )
     }
 
@@ -218,7 +229,7 @@ class MonitorService : Service() {
     private fun ongoingNotification(): Notification =
         NotificationCompat.Builder(this, CHANNEL_ONGOING)
             .setSmallIcon(android.R.drawable.ic_menu_search)
-            .setContentTitle("Watching for unknown devices")
+            .setContentTitle("Watching for trackers")
             .setContentText("Scanning for nearby trackers, even with the screen off.")
             .setOngoing(true)
             .build()
