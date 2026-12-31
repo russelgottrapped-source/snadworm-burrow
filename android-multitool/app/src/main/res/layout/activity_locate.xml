@@ -28,8 +28,20 @@
             android:id="@+id/target"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
             android:textAppearance="?attr/textAppearanceTitleMedium"
             android:text="Target" />
+
+        <TextView
+            android:id="@+id/note"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="4dp"
+            android:gravity="center_horizontal"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?android:attr/textColorSecondary"
+            android:visibility="gone"
+            android:text="" />
 
         <TextView
             android:id="@+id/proximity"

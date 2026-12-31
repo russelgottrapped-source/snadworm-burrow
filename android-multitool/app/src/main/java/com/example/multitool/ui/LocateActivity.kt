@@ -47,7 +47,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     private val wifiPoke = object : Runnable {
         override fun run() {
             if (targetKind == SeenDevice.Kind.WIFI) scanner.pokeWifi()
-            handler.postDelayed(this, 4000)
+            handler.postDelayed(this, 30_000)   // stay within Android's 4-scans/2-min limit
         }
     }
 
@@ -75,8 +75,13 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
 
         findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
             .setNavigationOnClickListener { finish() }
-        findViewById<TextView>(R.id.target).text =
-            if (targetKind == SeenDevice.Kind.WIFI) "$label  (Wi-Fi — refreshes ~30s)" else label
+        findViewById<TextView>(R.id.target).text = label
+        if (targetKind == SeenDevice.Kind.WIFI) {
+            findViewById<TextView>(R.id.note).apply {
+                visibility = android.view.View.VISIBLE
+                text = "Wi-Fi refreshes about every 30s — pause at each spot."
+            }
+        }
         proximity = findViewById(R.id.proximity)
         rssiText = findViewById(R.id.rssi)
         trend = findViewById(R.id.trend)
@@ -106,31 +111,36 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     private fun update(rssi: Int) {
+        val first = !haveReading
         val prev = smoothed
-        smoothed = if (!haveReading) rssi.toFloat() else smoothed + 0.4f * (rssi - smoothed)
+        smoothed = if (first) rssi.toFloat() else smoothed + 0.4f * (rssi - smoothed)
         haveReading = true
         lastUpdateMs = System.currentTimeMillis()
 
         meter.progress = (((smoothed + 100f) / 70f) * 100f).roundToInt().coerceIn(0, 100)
         proximity.text = strengthLabel(smoothed)
-        trend.text = when {
+        trend.text = if (first) "" else when {   // no trend until there's something to compare
             smoothed - prev > 1.5f -> "↑ warmer"
             prev - smoothed > 1.5f -> "↓ colder"
             else -> "· steady"
         }
     }
 
-    /** Age-out and precondition messaging. */
+    /** Age-out and precondition messaging; also self-heals the scan. */
     private fun tick() {
-        // Can we even search?
         val reason = whyCantSearch()
         if (reason != null) {
+            scanner.stopBle()   // clear any stale scan so it restarts cleanly once fixed
             proximity.text = reason
             rssiText.text = ""
             trend.text = ""
             meter.progress = 0
             return
         }
+        // Can search — (re)start scans. Idempotent, so this picks up the moment
+        // Bluetooth/Location is switched back on.
+        scanner.startBle(lowLatency = true)
+        scanner.startWifi()
         if (!haveReading) {
             proximity.text = "Searching…"
             rssiText.text = ""
@@ -163,6 +173,11 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
                 android.Manifest.permission.BLUETOOTH_SCAN else android.Manifest.permission.ACCESS_FINE_LOCATION
             if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 return "Grant the nearby-devices permission"
+        }
+        if (targetKind == SeenDevice.Kind.WIFI) {
+            val wm = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE)
+                    as? android.net.wifi.WifiManager
+            if (wm?.isWifiEnabled != true) return "Turn Wi-Fi on to search"
         }
         val lm = getSystemService(android.content.Context.LOCATION_SERVICE)
                 as? android.location.LocationManager

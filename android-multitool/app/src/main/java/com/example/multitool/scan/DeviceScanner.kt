@@ -138,6 +138,10 @@ class DeviceScanner(private val context: Context) {
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
         val rx = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
+                // Only act on a genuinely fresh scan; a refused/throttled scan
+                // re-broadcasts stale cached results (EXTRA_RESULTS_UPDATED=false).
+                val fresh = i?.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, true) ?: true
+                if (!fresh) return
                 runCatching {
                     wifi.scanResults.forEach { ap ->
                         val label = ap.SSID.ifBlank { "(hidden)" }
