@@ -97,8 +97,13 @@ class DeviceScanner(private val context: Context) {
     // ---- BLE ----
     private var bleCallback: ScanCallback? = null
 
+    /**
+     * [filters] non-null (even empty) makes Android keep scanning while the screen is
+     * off — unfiltered scans are paused when the screen sleeps. The background watch
+     * passes tracker filters so it keeps working in a pocket.
+     */
     @SuppressLint("MissingPermission") // caller must hold BLUETOOTH_SCAN / location
-    fun startBle(lowLatency: Boolean = false) {
+    fun startBle(lowLatency: Boolean = false, filters: List<android.bluetooth.le.ScanFilter>? = null) {
         if (bleCallback != null) return          // already scanning — don't leak a second scan
         if (!hasBlePermission()) return
         val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
@@ -112,16 +117,11 @@ class DeviceScanner(private val context: Context) {
             }
         }
         bleCallback = cb
-        if (lowLatency) {
-            // Frequent RSSI updates for the proximity locator.
-            val settings = android.bluetooth.le.ScanSettings.Builder()
-                .setScanMode(android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY)
-                .setReportDelay(0)
-                .build()
-            scanner.startScan(null, settings, cb)
-        } else {
-            scanner.startScan(cb)
-        }
+        val mode = if (lowLatency) android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY
+                   else android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_POWER
+        val settings = android.bluetooth.le.ScanSettings.Builder()
+            .setScanMode(mode).setReportDelay(0).build()
+        scanner.startScan(filters, settings, cb)
     }
 
     /** Re-trigger a Wi-Fi scan so the locator's RSSI refreshes (Wi-Fi doesn't stream like BLE). */

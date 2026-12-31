@@ -438,9 +438,15 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
-        val base = if (canNotify) "Background watch started — you'll get a notification for unknown devices."
-            else "Background watch started, but alerts are off (notifications denied)."
-        log(if (!locationOn()) "$base\nTurn Location on for tracker-follow warnings." else base)
+        val msg = when {
+            !locationOn() ->
+                "Background watch started, but it can't see devices until you turn Location on."
+            !canNotify ->
+                "Background watch started, but alerts are off (notifications denied)."
+            else ->
+                "Background watch started — you'll get a notification for unknown devices/trackers."
+        }
+        log(msg)
         updateMonitorBtn()
     }
 
