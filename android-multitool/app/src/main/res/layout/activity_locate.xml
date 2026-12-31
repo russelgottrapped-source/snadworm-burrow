@@ -52,8 +52,9 @@
             android:id="@+id/meter"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="24dp"
+            android:layout_height="32dp"
             android:layout_marginTop="24dp"
+            android:scaleY="3"
             android:max="100"
             android:progress="0" />
 
