@@ -6,6 +6,17 @@ import com.example.multitool.scan.SeenDevice
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A saved NFC card with a stable key and a user-editable label. */
+data class StoredCard(
+    val key: String,
+    val uid: String,
+    val tech: List<String>,
+    val ndef: String?,
+    val size: Int,
+    val at: Long,
+    val label: String
+)
+
 /**
  * Lightweight persistence (SharedPreferences + JSON). Keeps the NFC wallet and
  * the set of previously-seen BT/Wi-Fi devices across app restarts so the
@@ -23,6 +34,7 @@ class Store(context: Context) {
             put("ndef", card.ndefText ?: "")
             put("size", card.maxSizeBytes)
             put("at", card.scannedAt)
+            put("label", "")
         })
         prefs.edit().putString("cards", arr.toString()).apply()
     }
@@ -35,6 +47,56 @@ class Store(context: Context) {
             ScannedCard(o.getString("uid"), techs,
                 o.getString("ndef").ifBlank { null }, o.getInt("size"), o.getLong("at"))
         }
+    }
+
+    /** Cards with stable keys + labels, newest first, for the wallet UI. */
+    fun loadStoredCards(): List<StoredCard> {
+        val arr = JSONArray(prefs.getString("cards", "[]"))
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val techs = o.getJSONArray("tech").let { t -> (0 until t.length()).map { t.getString(it) } }
+            val at = o.getLong("at")
+            val uid = o.getString("uid")
+            StoredCard(
+                key = "$uid@$at", uid = uid, tech = techs,
+                ndef = o.getString("ndef").ifBlank { null }, size = o.getInt("size"),
+                at = at, label = o.optString("label", "")
+            )
+        }.sortedByDescending { it.at }
+    }
+
+    fun deleteCard(key: String) = rewriteCards { o ->
+        "${o.getString("uid")}@${o.getLong("at")}" != key
+    }
+
+    fun setCardLabel(key: String, label: String) {
+        val arr = JSONArray(prefs.getString("cards", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if ("${o.getString("uid")}@${o.getLong("at")}" == key) o.put("label", label)
+        }
+        prefs.edit().putString("cards", arr.toString()).apply()
+    }
+
+    private fun rewriteCards(keep: (JSONObject) -> Boolean) {
+        val arr = JSONArray(prefs.getString("cards", "[]"))
+        val out = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (keep(o)) out.put(o)
+        }
+        prefs.edit().putString("cards", out.toString()).apply()
+    }
+
+    // ---- Ignored devices (user-hidden from the scanner) ----
+    fun loadIgnored(): Set<String> {
+        val arr = JSONArray(prefs.getString("ignored", "[]"))
+        return (0 until arr.length()).map { arr.getString(it) }.toSet()
+    }
+
+    fun addIgnored(id: String) {
+        val set = loadIgnored().toMutableSet()
+        if (set.add(id)) prefs.edit().putString("ignored", JSONArray(set.toList()).toString()).apply()
     }
 
     // ---- Seen devices ----

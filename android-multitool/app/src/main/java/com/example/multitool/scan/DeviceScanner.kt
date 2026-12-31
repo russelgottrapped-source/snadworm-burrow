@@ -37,26 +37,47 @@ class DeviceScanner(private val context: Context) {
     }
 
     private val known = HashMap<String, SeenDevice>()
+    private val knownNames = HashSet<String>()   // names seen before, to tame MAC randomization
+    private val ignored = HashSet<String>()       // ids the user hid
     private var listener: Listener? = null
 
     fun setListener(l: Listener) { listener = l }
 
+    private fun meaningful(label: String) =
+        label.isNotBlank() && label != "(unknown)" && label != "(hidden)"
+
     /** Seed the known-set from storage so previously-seen devices aren't flagged as new. */
     fun seedKnown(devices: List<SeenDevice>) {
-        devices.forEach { known[it.id] = it.copy(isNew = false) }
+        devices.forEach {
+            known[it.id] = it.copy(isNew = false)
+            if (meaningful(it.label)) knownNames.add(it.label)
+        }
     }
 
+    fun seedIgnored(ids: Set<String>) { ignored.addAll(ids) }
+
+    /** Hide a device from results and never alarm on it again. */
+    fun ignore(id: String) { ignored.add(id); known.remove(id) }
+
+    fun isIgnored(id: String) = ignored.contains(id)
+
     private fun record(kind: SeenDevice.Kind, id: String, label: String, rssi: Int) {
+        if (ignored.contains(id)) return
         val now = System.currentTimeMillis()
+        val named = meaningful(label)
         val existing = known[id]
         val dev = if (existing == null) {
-            SeenDevice(kind, id, label, rssi, now, now, isNew = true).also { known[id] = it }
+            // New address — but if we've already seen this exact name, don't cry wolf
+            // (phones rotate their BT address for privacy).
+            val isNew = !(named && knownNames.contains(label))
+            SeenDevice(kind, id, label, rssi, now, now, isNew).also { known[id] = it }
         } else {
             existing.rssi = rssi
             existing.lastSeen = now
             existing.isNew = false
             existing
         }
+        if (named) knownNames.add(label)
         listener?.onUpdate(dev)
     }
 
@@ -123,5 +144,6 @@ class DeviceScanner(private val context: Context) {
 
     fun isScanning(): Boolean = bleCallback != null || wifiReceiver != null
 
-    fun snapshot(): List<SeenDevice> = known.values.sortedByDescending { it.lastSeen }
+    fun snapshot(): List<SeenDevice> =
+        known.values.filter { it.id !in ignored }.sortedByDescending { it.rssi }
 }

@@ -26,8 +26,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private lateinit var logView: TextView
     private lateinit var statusView: TextView
     private lateinit var scanBtn: Button
+    private lateinit var deviceListView: android.widget.LinearLayout
+    private lateinit var walletListView: android.widget.LinearLayout
     private var newThisSession = 0
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.US)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,10 +39,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         scanner = DeviceScanner(this).also {
             it.setListener(this)
             it.seedKnown(store.loadDevices())
+            it.seedIgnored(store.loadIgnored())
         }
         logView = findViewById(R.id.log)
         statusView = findViewById(R.id.status)
         scanBtn = findViewById(R.id.btnScan)
+        deviceListView = findViewById(R.id.deviceList)
+        walletListView = findViewById(R.id.walletList)
 
         findViewById<Button>(R.id.btnNfc).setOnClickListener {
             if (NfcReader.isAvailable(this)) log("Hold a tag/card to the back of the phone…")
@@ -68,8 +74,120 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             findViewById<TextView>(R.id.hidNote).text =
                 "No USB HID gadget on this phone (needs root + /dev/hidg0). Inert here."
 
+        // Grey out tools this phone can't use.
+        findViewById<Button>(R.id.btnIr).isEnabled = IrRemote.hasEmitter(this)
+        findViewById<Button>(R.id.btnHid).isEnabled = HidTool.isSupported()
+
+        // NFC button reflects whether NFC is actually on.
+        findViewById<Button>(R.id.btnNfc).text =
+            if (NfcReader.isAvailable(this)) "Ready — tap a tag" else "NFC is off"
+
         refreshStatus()
+        renderDevices()
+        renderWallet()
         requestPerms()
+    }
+
+    // ---- Device list ----
+    private fun renderDevices() {
+        deviceListView.removeAllViews()
+        val devices = scanner.snapshot()
+        if (devices.isEmpty()) {
+            deviceListView.addView(hint("No devices yet — tap Scan."))
+            return
+        }
+        devices.forEach { d ->
+            val row = android.widget.LinearLayout(this).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT)
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val info = TextView(this).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                textSize = 13f
+                val flag = if (d.isNew) "⚠ " else ""
+                text = "$flag${d.kind} · ${d.label}\n${d.id} · ${d.rssi} dBm · ${ago(d.lastSeen)}"
+            }
+            val ignoreBtn = Button(this).apply {
+                text = "Ignore"
+                setOnClickListener {
+                    scanner.ignore(d.id); store.addIgnored(d.id)
+                    log("Ignoring ${d.label} [${d.id}]")
+                    renderDevices(); refreshStatus()
+                }
+            }
+            row.addView(info); row.addView(ignoreBtn)
+            deviceListView.addView(row)
+        }
+    }
+
+    // ---- NFC wallet ----
+    private fun renderWallet() {
+        walletListView.removeAllViews()
+        val cards = store.loadStoredCards()
+        if (cards.isEmpty()) {
+            walletListView.addView(hint("No cards saved yet."))
+            return
+        }
+        cards.forEach { c ->
+            val row = android.widget.LinearLayout(this).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT)
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val info = TextView(this).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                textSize = 13f
+                val title = if (c.label.isNotBlank()) c.label else c.uid
+                text = "$title\n${c.tech.joinToString(",")} · ${dateFmt.format(Date(c.at))}"
+            }
+            val rename = Button(this).apply { text = "Rename"; setOnClickListener { renameDialog(c) } }
+            val del = Button(this).apply {
+                text = "Delete"
+                setOnClickListener {
+                    store.deleteCard(c.key); log("Deleted card ${c.uid}")
+                    renderWallet(); refreshStatus()
+                }
+            }
+            row.addView(info); row.addView(rename); row.addView(del)
+            walletListView.addView(row)
+        }
+    }
+
+    private fun renameDialog(c: com.example.multitool.StoredCard) {
+        val input = android.widget.EditText(this).apply {
+            setText(c.label); hint = "Label, e.g. Office badge"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Rename card")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                store.setCardLabel(c.key, input.text.toString().trim()); renderWallet()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun hint(s: String) = TextView(this).apply { text = s; textSize = 13f }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun ago(ts: Long): String {
+        val s = (System.currentTimeMillis() - ts) / 1000
+        return when {
+            s < 60 -> "${s}s ago"
+            s < 3600 -> "${s / 60}m ago"
+            s < 86400 -> "${s / 3600}h ago"
+            else -> "${s / 86400}d ago"
+        }
     }
 
     private fun refreshStatus() {
@@ -97,6 +215,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             scanBtn.text = "Scan BT + Wi-Fi"
             log("Stopped scanning. $newThisSession new device(s) this session.")
             refreshStatus()
+            renderDevices()
             return
         }
         // Report anything that will stop the scan from returning results, rather
@@ -144,6 +263,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 newThisSession++
                 log("⚠ NEW ${device.kind} ${device.label} [${device.id}] ${device.rssi}dBm")
                 refreshStatus()
+                renderDevices()
             }
         }
     }
@@ -160,6 +280,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         super.onResume()
         NfcReader.enableForeground(this)
         refreshStatus()
+        renderDevices()
+        renderWallet()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -169,6 +291,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             log("Card saved: UID ${card.uid}  tech=${card.techList}" +
                     (card.ndefText?.let { "\n  NDEF: $it" } ?: ""))
             refreshStatus()
+            renderWallet()
         }
     }
 
