@@ -329,7 +329,7 @@
                         android:paddingBottom="12dp"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="@color/text_secondary"
-                        android:text="Passively lists Bluetooth + Wi-Fi beacons around you and flags ones you haven't seen before. Needs Bluetooth and Location on." />
+                        android:text="Passively lists Bluetooth + Wi-Fi beacons around you and flags ones you haven't seen before. Needs Bluetooth and Location on. The background watch also warns you if an unknown device keeps following you across time and places — pair it with Android's built-in Unknown tracker alerts for AirTag/SmartTag." />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnScan"

@@ -1,5 +1,6 @@
 package com.example.multitool.scan
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -36,6 +37,9 @@ class MonitorService : Service() {
     private lateinit var store: Store
     private val unknownIds = HashSet<String>()   // distinct unknown devices seen this session
     private val promoted = HashSet<String>()     // ids we've already raised a single alert for
+    private val follow = FollowDetector()
+    private var cellAt = 0L
+    private var cell: String? = null             // cached coarse location (~100 m)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,9 +88,40 @@ class MonitorService : Service() {
 
         // Only an *unknown* device earns a loud alert — not your own/known gear.
         if (device.id !in unknownIds) return
+
+        // Anti-stalking: flag an unknown device that keeps following you.
+        if (follow.observe(device.id, device.rssi, System.currentTimeMillis(), coarseCell()))
+            alertFollow(device)
+
         val strong = device.rssi >= STRONG_RSSI
         val persists = System.currentTimeMillis() - device.firstSeen >= PERSIST_MS
         if ((strong || persists) && promoted.add(device.id)) alertOne(device)
+    }
+
+    /** Cached coarse location (~100 m), or null if unavailable. Read at most once a minute. */
+    @SuppressLint("MissingPermission")
+    private fun coarseCell(): String? {
+        val now = System.currentTimeMillis()
+        if (now - cellAt < 60_000L) return cell
+        cellAt = now
+        cell = runCatching {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val loc = lm?.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+                ?: lm?.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+            loc?.let { "%.3f,%.3f".format(it.latitude, it.longitude) }   // ~110 m cells
+        }.getOrNull()
+        return cell
+    }
+
+    private fun alertFollow(device: SeenDevice) {
+        val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle("Possible tracker following you")
+            .setContentText("${device.label} · ${follow.reason(device.id)}. Tap to review.")
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        NotificationManagerCompat.from(this).notify(("follow" + device.id).hashCode(), n)
     }
 
     private fun updateSummary() {
