@@ -14,7 +14,9 @@ data class StoredCard(
     val ndef: String?,
     val size: Int,
     val at: Long,
-    val label: String
+    val label: String,
+    val tagType: String = "",
+    val writable: Boolean? = null
 )
 
 /**
@@ -35,6 +37,8 @@ class Store(context: Context) {
             put("size", card.maxSizeBytes)
             put("at", card.scannedAt)
             put("label", "")
+            put("tagType", card.tagType)
+            if (card.writable != null) put("writable", card.writable)
         })
         prefs.edit().putString("cards", arr.toString()).apply()
     }
@@ -44,8 +48,12 @@ class Store(context: Context) {
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             val techs = o.getJSONArray("tech").let { t -> (0 until t.length()).map { t.getString(it) } }
-            ScannedCard(o.getString("uid"), techs,
-                o.getString("ndef").ifBlank { null }, o.getInt("size"), o.getLong("at"))
+            ScannedCard(
+                uid = o.getString("uid"), techList = techs,
+                ndefText = o.getString("ndef").ifBlank { null }, maxSizeBytes = o.getInt("size"),
+                tagType = o.optString("tagType", ""),
+                writable = if (o.has("writable")) o.getBoolean("writable") else null,
+                scannedAt = o.getLong("at"))
         }
     }
 
@@ -60,7 +68,9 @@ class Store(context: Context) {
             StoredCard(
                 key = "$uid@$at", uid = uid, tech = techs,
                 ndef = o.getString("ndef").ifBlank { null }, size = o.getInt("size"),
-                at = at, label = o.optString("label", "")
+                at = at, label = o.optString("label", ""),
+                tagType = o.optString("tagType", ""),
+                writable = if (o.has("writable")) o.getBoolean("writable") else null
             )
         }.sortedByDescending { it.at }
     }

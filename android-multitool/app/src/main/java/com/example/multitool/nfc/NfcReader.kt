@@ -20,6 +20,8 @@ data class ScannedCard(
     val techList: List<String>,
     val ndefText: String?,
     val maxSizeBytes: Int,
+    val tagType: String = "",          // human-readable family, e.g. "MIFARE Ultralight · NDEF type2"
+    val writable: Boolean? = null,     // NDEF lock state: true=writable, false=locked, null=unknown/no NDEF
     val scannedAt: Long = System.currentTimeMillis()
 )
 
@@ -58,15 +60,35 @@ object NfcReader {
 
         var ndefText: String? = null
         var maxSize = 0
+        var writable: Boolean? = null
+        var ndefType: String? = null
         runCatching {
             Ndef.get(tag)?.use { ndef ->
                 maxSize = ndef.maxSize
+                writable = ndef.isWritable
+                ndefType = ndef.type   // e.g. org.nfcforum.ndef.type2
                 val msg: NdefMessage? = ndef.cachedNdefMessage
                 ndefText = msg?.records?.joinToString("\n") { rec ->
                     String(rec.payload).filter { it.isLetterOrDigit() || it.isWhitespace() || it in ":/._-" }
                 }
             }
         }
-        return ScannedCard(uid, techs, ndefText, maxSize)
+        return ScannedCard(uid, techs, ndefText, maxSize, tagType(techs, ndefType), writable)
+    }
+
+    /** Best-effort human-readable tag family from its tech list + NDEF type. */
+    private fun tagType(techs: List<String>, ndefType: String?): String {
+        val family = when {
+            techs.contains("MifareClassic") -> "MIFARE Classic"
+            techs.contains("MifareUltralight") -> "MIFARE Ultralight"
+            techs.contains("IsoDep") -> "ISO-DEP (14443-4)"
+            techs.contains("NfcA") -> "ISO 14443-3A"
+            techs.contains("NfcB") -> "ISO 14443-3B"
+            techs.contains("NfcF") -> "FeliCa"
+            techs.contains("NfcV") -> "ISO 15693"
+            else -> techs.firstOrNull() ?: "Unknown"
+        }
+        val ndef = ndefType?.substringAfterLast('.')?.let { " · NDEF $it" } ?: ""
+        return family + ndef
     }
 }

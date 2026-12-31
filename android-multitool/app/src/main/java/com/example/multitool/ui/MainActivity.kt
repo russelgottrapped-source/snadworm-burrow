@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.google.android.material.card.MaterialCardView
 import com.example.multitool.R
 import com.example.multitool.Store
 import com.example.multitool.hid.HidTool
@@ -35,6 +38,27 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.US)
     private val maxRows = 8
+
+    private val tilePanels = listOf(
+        R.id.tileNfc to R.id.panelNfc,
+        R.id.tileNearby to R.id.panelNearby,
+        R.id.tileIr to R.id.panelIr,
+        R.id.tileHid to R.id.panelHid
+    )
+
+    /** Show the tapped tool's panel (toggle off if already open) and highlight its tile. */
+    private fun togglePanel(panelId: Int) {
+        val opening = findViewById<View>(panelId).visibility != View.VISIBLE
+        tilePanels.forEach { (tileId, pId) ->
+            val active = opening && pId == panelId
+            findViewById<View>(pId).visibility = if (active) View.VISIBLE else View.GONE
+            findViewById<MaterialCardView>(tileId).apply {
+                setStrokeColor(ContextCompat.getColor(
+                    this@MainActivity, if (active) R.color.accent else R.color.outline))
+                strokeWidth = dp(if (active) 2 else 1)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,6 +91,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             log(HidTool.run("STRING hello\nENTER"))
         }
         findViewById<Button>(R.id.btnMonitor).setOnClickListener { toggleMonitor() }
+
+        // Tile home: tapping a tile reveals that tool's panel and hides the others.
+        tilePanels.forEach { (tileId, panelId) ->
+            findViewById<MaterialCardView>(tileId).setOnClickListener { togglePanel(panelId) }
+        }
 
         // Reflect this device's real capabilities on the IR/HID cards.
         if (IrRemote.hasEmitter(this))
@@ -248,7 +277,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 textSize = 13f
                 val title = if (c.label.isNotBlank()) c.label else c.uid
-                text = "$title\n${c.tech.joinToString(", ")}\n${dateFmt.format(Date(c.at))}"
+                val type = c.tagType.ifBlank { c.tech.joinToString(", ") }
+                val size = if (c.size > 0) " · ${c.size} B" else ""
+                text = "$title\n$type$size · ${lockLabel(c.writable)}\n${dateFmt.format(Date(c.at))}"
             }
             row.addView(info)
             row.addView(compactButton("Rename") { renameDialog(c) })
@@ -338,17 +369,19 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             if (NfcReader.isAvailable(this)) "Ready — tap a tag" else "NFC is off"
     }
 
-    /** Make the status bar a real surface colour with icons that match the mode,
-     *  instead of white icons on the pale app-bar tint in dark mode. */
+    /** True-black status/nav bars with light icons (the app is always OLED dark). */
     private fun styleStatusBar() {
-        val tv = android.util.TypedValue()
-        theme.resolveAttribute(com.google.android.material.R.attr.colorSurface, tv, true)
-        window.statusBarColor = tv.data
-        val night = (resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val black = ContextCompat.getColor(this, R.color.bg_black)
+        window.statusBarColor = black
+        window.navigationBarColor = black
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-            .isAppearanceLightStatusBars = !night
+            .isAppearanceLightStatusBars = false
+    }
+
+    private fun lockLabel(writable: Boolean?) = when (writable) {
+        true -> "Writable"
+        false -> "Locked (read-only)"
+        null -> "No NDEF"
     }
 
     private fun hint(s: String) = TextView(this).apply { text = s; textSize = 13f }
@@ -466,7 +499,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         super.onNewIntent(intent)
         NfcReader.parse(intent)?.let { card ->
             store.saveCard(card)
-            log("Card saved: UID ${card.uid}  tech=${card.techList}" +
+            val type = card.tagType.ifBlank { card.techList.joinToString(", ") }
+            val size = if (card.maxSizeBytes > 0) ", ${card.maxSizeBytes} B" else ""
+            log("Card saved: UID ${card.uid}\n  $type$size · ${lockLabel(card.writable)}" +
                     (card.ndefText?.let { "\n  NDEF: $it" } ?: ""))
             refreshStatus()
             renderWallet()

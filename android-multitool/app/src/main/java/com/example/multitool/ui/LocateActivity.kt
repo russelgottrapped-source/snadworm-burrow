@@ -188,13 +188,10 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     private fun styleStatusBar() {
-        val tv = android.util.TypedValue()
-        theme.resolveAttribute(com.google.android.material.R.attr.colorSurface, tv, true)
-        window.statusBarColor = tv.data
-        val night = (resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val black = androidx.core.content.ContextCompat.getColor(this, R.color.bg_black)
+        window.statusBarColor = black
+        window.navigationBarColor = black
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-            .isAppearanceLightStatusBars = !night
+            .isAppearanceLightStatusBars = false
     }
 }
