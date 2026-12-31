@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private var newThisSession = 0
     private val newIds = HashSet<String>()      // stays ⚠ for the session even after re-seen
     private var showAllDevices = false
+    private var pendingWrite: android.nfc.NdefMessage? = null
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.US)
     private val maxRows = 8
@@ -82,6 +83,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             else log("NFC is off or unavailable — enable NFC in system settings.")
         }
         scanBtn.setOnClickListener { toggleScan() }
+        findViewById<Button>(R.id.btnWrite).setOnClickListener {
+            if (pendingWrite != null) cancelWrite() else writeTagDialog()
+        }
         findViewById<Button>(R.id.btnIr).setOnClickListener {
             val code = IrRemote.builtIn.first()
             val ok = IrRemote.transmit(this, code)
@@ -464,6 +468,70 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     /** Lock state as a trailing " · …" fragment; empty when unknown (old cards). */
+    // ---- NFC writing (your own tags) ----
+    private fun writeTagDialog() {
+        val kinds = arrayOf("Text", "Link (URL)", "Wi-Fi network")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Write a tag — what to store?")
+            .setItems(kinds) { _, which ->
+                when (which) {
+                    0 -> contentDialog("Text", "Any text") { armWrite(com.example.multitool.nfc.NfcWriter.textMessage(it)) }
+                    1 -> contentDialog("Link", "https://example.com") {
+                        val uri = if (it.contains("://")) it else "https://$it"
+                        armWrite(com.example.multitool.nfc.NfcWriter.uriMessage(uri))
+                    }
+                    2 -> wifiDialog()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun contentDialog(title: String, hintText: String, onOk: (String) -> Unit) {
+        val input = android.widget.EditText(this).apply { hint = hintText }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("$title to write")
+            .setView(input)
+            .setPositiveButton("Next") { _, _ ->
+                val v = input.text.toString().trim()
+                if (v.isNotEmpty()) onOk(v)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun wifiDialog() {
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val ssid = android.widget.EditText(this).apply { hint = "Network name (SSID)" }
+        val pass = android.widget.EditText(this).apply { hint = "Password (leave blank if open)" }
+        box.addView(ssid); box.addView(pass)
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Wi-Fi tag")
+            .setView(box)
+            .setPositiveButton("Next") { _, _ ->
+                val s = ssid.text.toString().trim()
+                if (s.isNotEmpty())
+                    armWrite(com.example.multitool.nfc.NfcWriter.wifiMessage(s, pass.text.toString()))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun armWrite(msg: android.nfc.NdefMessage) {
+        pendingWrite = msg
+        findViewById<Button>(R.id.btnWrite).text = "Tap your tag now (cancel)"
+        log("Ready to write — hold your own blank/rewritable tag to the back of the phone.")
+    }
+
+    private fun cancelWrite() {
+        pendingWrite = null
+        findViewById<Button>(R.id.btnWrite).text = "Write a tag"
+        log("Write cancelled.")
+    }
+
     private fun scanHistoryDialog() {
         val sessions = store.loadScanSessions()
         val items = if (sessions.isEmpty()) arrayOf("No scans yet.")
@@ -642,6 +710,17 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Armed to write? Write to the tapped tag instead of reading it into the wallet.
+        pendingWrite?.let { msg ->
+            val tag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                intent.getParcelableExtra(android.nfc.NfcAdapter.EXTRA_TAG, android.nfc.Tag::class.java)
+            else @Suppress("DEPRECATION") intent.getParcelableExtra(android.nfc.NfcAdapter.EXTRA_TAG)
+            if (tag != null) {
+                log(com.example.multitool.nfc.NfcWriter.write(tag, msg))
+                cancelWrite()
+                return
+            }
+        }
         NfcReader.parse(intent)?.let { card ->
             store.saveCard(card)
             val type = card.tagType.ifBlank { card.techList.joinToString(", ") }
