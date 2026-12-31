@@ -39,6 +39,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        styleStatusBar()
         store = Store(this)
         scanner = DeviceScanner(this).also {
             it.setListener(this)
@@ -97,15 +98,23 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         val snap = scanner.snapshot()
         if (snap.isEmpty()) {
             deviceListView.addView(hint("No devices yet — tap Scan."))
-            return
+        } else {
+            val rows = buildDeviceRows(snap)
+            val shown = if (showAllDevices) rows else rows.take(maxRows)
+            shown.forEach { r -> deviceListView.addView(deviceRowView(r)) }
+            if (rows.size > maxRows) {
+                deviceListView.addView(compactButton(
+                    if (showAllDevices) "Show fewer" else "Show all (${rows.size})") {
+                    showAllDevices = !showAllDevices; renderDevices()
+                })
+            }
         }
-        val rows = buildDeviceRows(snap)
-        val shown = if (showAllDevices) rows else rows.take(maxRows)
-        shown.forEach { r -> deviceListView.addView(deviceRowView(r)) }
-        if (rows.size > maxRows) {
-            deviceListView.addView(compactButton(
-                if (showAllDevices) "Show fewer" else "Show all (${rows.size})") {
-                showAllDevices = !showAllDevices; renderDevices()
+        // Let the user get ignored devices back.
+        val ignored = store.loadIgnored()
+        if (ignored.isNotEmpty()) {
+            deviceListView.addView(compactButton("Un-ignore all (${ignored.size})") {
+                ignored.forEach { scanner.unignore(it); store.removeIgnored(it) }
+                renderDevices(); refreshStatus()
             })
         }
     }
@@ -188,8 +197,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             text = label
             textSize = 12f
             minWidth = 0; minimumWidth = 0
+            minHeight = 0; minimumHeight = 0
             insetTop = 0; insetBottom = 0
-            setPadding(dp(10), dp(2), dp(10), dp(2))
+            cornerRadius = dp(6)
+            setPadding(dp(12), dp(2), dp(12), dp(2))
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
             setOnClickListener { onClick() }
         }
 
@@ -254,8 +269,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun toggleMonitor() {
         if (MonitorService.running) {
             stopService(Intent(this, MonitorService::class.java))
+            MonitorService.running = false       // reflect immediately so the label is right
             log("Background watch stopped.")
-            findViewById<Button>(R.id.btnMonitor).text = "Start background watch"
+            updateMonitorBtn()
             return
         }
         // Ask for notification permission first, and only start once we have the answer.
@@ -275,8 +291,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             return
         }
         startForegroundService(Intent(this, MonitorService::class.java))
-        log("Background watch started — you'll get a notification for unknown devices.")
-        findViewById<Button>(R.id.btnMonitor).text = "Stop background watch"
+        MonitorService.running = true            // set now so the label doesn't race onResume
+        val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        log(if (canNotify) "Background watch started — you'll get a notification for unknown devices."
+            else "Background watch started, but alerts are off (notifications denied).")
+        updateMonitorBtn()
     }
 
     override fun onRequestPermissionsResult(
@@ -284,13 +305,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
-            1 -> { refreshStatus() }   // scan permissions answered
-            2 -> {                      // notification permission answered
-                if (grantResults.isEmpty() ||
-                    grantResults[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                    log("Notifications denied — the watch will run but can't show alerts.")
-                startWatch()
-            }
+            1 -> refreshStatus()   // scan permissions answered
+            2 -> startWatch()      // notification answered (granted or not) — startWatch tailors the message
         }
     }
 
@@ -302,6 +318,19 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun updateNfcBtn() {
         findViewById<Button>(R.id.btnNfc).text =
             if (NfcReader.isAvailable(this)) "Ready — tap a tag" else "NFC is off"
+    }
+
+    /** Make the status bar a real surface colour with icons that match the mode,
+     *  instead of white icons on the pale app-bar tint in dark mode. */
+    private fun styleStatusBar() {
+        val tv = android.util.TypedValue()
+        theme.resolveAttribute(com.google.android.material.R.attr.colorSurface, tv, true)
+        window.statusBarColor = tv.data
+        val night = (resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            .isAppearanceLightStatusBars = !night
     }
 
     private fun hint(s: String) = TextView(this).apply { text = s; textSize = 13f }
@@ -429,7 +458,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun log(msg: String) {
         // Keep only the most recent entries so the log can't push the UI off-screen.
         val entries = (listOf("[${fmt.format(Date())}] $msg") +
-            logView.text.toString().split("\n\n")).take(5)
+            logView.text.toString().split("\n\n")).take(3)
         logView.text = entries.joinToString("\n\n")
     }
 }
