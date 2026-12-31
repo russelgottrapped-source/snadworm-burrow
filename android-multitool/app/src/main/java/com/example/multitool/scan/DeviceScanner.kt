@@ -90,7 +90,7 @@ class DeviceScanner(private val context: Context) {
     private var bleCallback: ScanCallback? = null
 
     @SuppressLint("MissingPermission") // caller must hold BLUETOOTH_SCAN / location
-    fun startBle() {
+    fun startBle(lowLatency: Boolean = false) {
         if (bleCallback != null) return          // already scanning — don't leak a second scan
         if (!hasBlePermission()) return
         val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
@@ -103,7 +103,23 @@ class DeviceScanner(private val context: Context) {
             }
         }
         bleCallback = cb
-        scanner.startScan(cb)
+        if (lowLatency) {
+            // Frequent RSSI updates for the proximity locator.
+            val settings = android.bluetooth.le.ScanSettings.Builder()
+                .setScanMode(android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setReportDelay(0)
+                .build()
+            scanner.startScan(null, settings, cb)
+        } else {
+            scanner.startScan(cb)
+        }
+    }
+
+    /** Re-trigger a Wi-Fi scan so the locator's RSSI refreshes (Wi-Fi doesn't stream like BLE). */
+    @SuppressLint("MissingPermission")
+    fun pokeWifi() {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        @Suppress("DEPRECATION") wifi.startScan()
     }
 
     @SuppressLint("MissingPermission")

@@ -43,6 +43,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.LocateActivity"
+            android:exported="false"
+            android:label="Locate device" />
+
         <service
             android:name=".scan.MonitorService"
             android:exported="false"

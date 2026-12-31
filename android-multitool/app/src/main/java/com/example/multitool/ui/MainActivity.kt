@@ -129,7 +129,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private data class DevRow(
         val title: String, val sub: String, val isNew: Boolean,
-        val ids: List<String>, val rssi: Int
+        val ids: List<String>, val rssi: Int, val kind: SeenDevice.Kind
     )
 
     private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             rows += DevRow(
                 "BLE · ${d.label}",
                 "${d.id} · ${d.rssi} dBm · ${ago(d.lastSeen)}",
-                newIds.contains(d.id), listOf(d.id), d.rssi
+                newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE
             )
         }
         val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }
@@ -151,7 +151,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 rows += DevRow(
                     "Wi-Fi · $ssid",
                     "${strongest.rssi} dBm$extra · ${ago(strongest.lastSeen)}",
-                    aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi
+                    aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
+                    SeenDevice.Kind.WIFI
                 )
             }
         // Hidden networks: one row each (different BSSIDs are different APs).
@@ -159,7 +160,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             rows += DevRow(
                 "Wi-Fi · (hidden)",
                 "${ap.id} · ${ap.rssi} dBm · ${ago(ap.lastSeen)}",
-                newIds.contains(ap.id), listOf(ap.id), ap.rssi
+                newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI
             )
         }
         return rows.sortedByDescending { it.rssi }
@@ -181,8 +182,17 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             text = "${if (r.isNew) "⚠ " else ""}${r.title}\n${r.sub}"
         }
         row.addView(info)
+        row.addView(compactButton("Locate") { startLocate(r) })
         row.addView(compactButton("Ignore") { ignoreDevices(r) })
         return row
+    }
+
+    private fun startLocate(r: DevRow) {
+        startActivity(Intent(this, LocateActivity::class.java).apply {
+            putExtra(LocateActivity.EXTRA_ID, r.ids.first())
+            putExtra(LocateActivity.EXTRA_LABEL, r.title)
+            putExtra(LocateActivity.EXTRA_KIND, r.kind.name)
+        })
     }
 
     private fun ignoreDevices(r: DevRow) {
