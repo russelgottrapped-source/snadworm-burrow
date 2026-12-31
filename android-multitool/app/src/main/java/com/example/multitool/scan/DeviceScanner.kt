@@ -56,8 +56,9 @@ class DeviceScanner(private val context: Context) {
 
     fun seedIgnored(ids: Set<String>) { ignored.addAll(ids) }
 
-    /** Hide a device from results and never alarm on it again. */
-    fun ignore(id: String) { ignored.add(id); known.remove(id) }
+    /** Hide a device from results and never alarm on it again. Kept in memory so
+     *  an Undo can restore it immediately (snapshot filters out ignored ids). */
+    fun ignore(id: String) { ignored.add(id) }
 
     fun isIgnored(id: String) = ignored.contains(id)
 

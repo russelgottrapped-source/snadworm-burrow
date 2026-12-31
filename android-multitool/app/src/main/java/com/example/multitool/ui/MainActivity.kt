@@ -124,8 +124,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 newIds.contains(d.id), listOf(d.id), d.rssi
             )
         }
-        // Group Wi-Fi by SSID so one router doesn't take many rows.
-        snap.filter { it.kind == SeenDevice.Kind.WIFI }
+        val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }
+        // Named networks: group by SSID so one router doesn't take many rows.
+        wifi.filter { it.label != "(hidden)" }
             .groupBy { it.label }
             .forEach { (ssid, aps) ->
                 val strongest = aps.maxByOrNull { it.rssi } ?: return@forEach
@@ -136,6 +137,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                     aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi
                 )
             }
+        // Hidden networks: one row each (different BSSIDs are different APs).
+        wifi.filter { it.label == "(hidden)" }.forEach { ap ->
+            rows += DevRow(
+                "Wi-Fi · (hidden)",
+                "${ap.id} · ${ap.rssi} dBm · ${ago(ap.lastSeen)}",
+                newIds.contains(ap.id), listOf(ap.id), ap.rssi
+            )
+        }
         return rows.sortedByDescending { it.rssi }
     }
 
@@ -172,13 +181,17 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }.show()
     }
 
-    private fun compactButton(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        textSize = 12f
-        minWidth = 0; minimumWidth = 0
-        setPadding(dp(10), dp(4), dp(10), dp(4))
-        setOnClickListener { onClick() }
-    }
+    private fun compactButton(label: String, onClick: () -> Unit) =
+        com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = label
+            textSize = 12f
+            minWidth = 0; minimumWidth = 0
+            insetTop = 0; insetBottom = 0
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            setOnClickListener { onClick() }
+        }
 
     // ---- NFC wallet ----
     private fun renderWallet() {
@@ -239,25 +252,46 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     private fun toggleMonitor() {
-        val svc = Intent(this, MonitorService::class.java)
         if (MonitorService.running) {
-            stopService(svc)
+            stopService(Intent(this, MonitorService::class.java))
             log("Background watch stopped.")
-        } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(
-                    this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
-            }
-            if (!btEnabled() || !hasScanPerms()) {
-                log("Background watch needs Bluetooth on and the nearby-devices permission.")
-            } else {
-                startForegroundService(svc)
-                log("Background watch started — you'll get a notification for unknown devices.")
+            findViewById<Button>(R.id.btnMonitor).text = "Start background watch"
+            return
+        }
+        // Ask for notification permission first, and only start once we have the answer.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+            return
+        }
+        startWatch()
+    }
+
+    private fun startWatch() {
+        if (!btEnabled() || !hasScanPerms()) {
+            log("Background watch needs Bluetooth on and the nearby-devices permission.")
+            return
+        }
+        startForegroundService(Intent(this, MonitorService::class.java))
+        log("Background watch started — you'll get a notification for unknown devices.")
+        findViewById<Button>(R.id.btnMonitor).text = "Stop background watch"
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            1 -> { refreshStatus() }   // scan permissions answered
+            2 -> {                      // notification permission answered
+                if (grantResults.isEmpty() ||
+                    grantResults[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    log("Notifications denied — the watch will run but can't show alerts.")
+                startWatch()
             }
         }
-        updateMonitorBtn()
     }
 
     private fun updateMonitorBtn() {
@@ -395,7 +429,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun log(msg: String) {
         // Keep only the most recent entries so the log can't push the UI off-screen.
         val entries = (listOf("[${fmt.format(Date())}] $msg") +
-            logView.text.toString().split("\n\n")).take(12)
+            logView.text.toString().split("\n\n")).take(5)
         logView.text = entries.joinToString("\n\n")
     }
 }
