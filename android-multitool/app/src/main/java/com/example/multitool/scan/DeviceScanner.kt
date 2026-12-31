@@ -61,15 +61,19 @@ class DeviceScanner(private val context: Context) {
 
     fun isIgnored(id: String) = ignored.contains(id)
 
+    fun unignore(id: String) { ignored.remove(id) }
+
     private fun record(kind: SeenDevice.Kind, id: String, label: String, rssi: Int) {
         if (ignored.contains(id)) return
         val now = System.currentTimeMillis()
         val named = meaningful(label)
         val existing = known[id]
         val dev = if (existing == null) {
-            // New address — but if we've already seen this exact name, don't cry wolf
-            // (phones rotate their BT address for privacy).
-            val isNew = !(named && knownNames.contains(label))
+            // Bluetooth only: if we've seen this exact name before, don't cry wolf —
+            // phones rotate their BT address for privacy. For Wi-Fi a new BSSID is
+            // always flagged, so a rogue AP reusing a known SSID still shows up.
+            val isNew = if (kind == SeenDevice.Kind.BLE)
+                !(named && knownNames.contains(label)) else true
             SeenDevice(kind, id, label, rssi, now, now, isNew).also { known[id] = it }
         } else {
             existing.rssi = rssi
@@ -77,7 +81,7 @@ class DeviceScanner(private val context: Context) {
             existing.isNew = false
             existing
         }
-        if (named) knownNames.add(label)
+        if (named && kind == SeenDevice.Kind.BLE) knownNames.add(label)
         listener?.onUpdate(dev)
     }
 

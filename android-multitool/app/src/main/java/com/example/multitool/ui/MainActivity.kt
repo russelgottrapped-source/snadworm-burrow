@@ -14,6 +14,7 @@ import com.example.multitool.hid.HidTool
 import com.example.multitool.ir.IrRemote
 import com.example.multitool.nfc.NfcReader
 import com.example.multitool.scan.DeviceScanner
+import com.example.multitool.scan.MonitorService
 import com.example.multitool.scan.SeenDevice
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -29,8 +30,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private lateinit var deviceListView: android.widget.LinearLayout
     private lateinit var walletListView: android.widget.LinearLayout
     private var newThisSession = 0
+    private val newIds = HashSet<String>()      // stays ⚠ for the session even after re-seen
+    private var showAllDevices = false
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.US)
+    private val maxRows = 8
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,6 +65,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         findViewById<Button>(R.id.btnHid).setOnClickListener {
             log(HidTool.run("STRING hello\nENTER"))
         }
+        findViewById<Button>(R.id.btnMonitor).setOnClickListener { toggleMonitor() }
 
         // Reflect this device's real capabilities on the IR/HID cards.
         if (IrRemote.hasEmitter(this))
@@ -78,9 +83,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         findViewById<Button>(R.id.btnIr).isEnabled = IrRemote.hasEmitter(this)
         findViewById<Button>(R.id.btnHid).isEnabled = HidTool.isSupported()
 
-        // NFC button reflects whether NFC is actually on.
-        findViewById<Button>(R.id.btnNfc).text =
-            if (NfcReader.isAvailable(this)) "Ready — tap a tag" else "NFC is off"
+        updateNfcBtn()
 
         refreshStatus()
         renderDevices()
@@ -91,38 +94,90 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     // ---- Device list ----
     private fun renderDevices() {
         deviceListView.removeAllViews()
-        val devices = scanner.snapshot()
-        if (devices.isEmpty()) {
+        val snap = scanner.snapshot()
+        if (snap.isEmpty()) {
             deviceListView.addView(hint("No devices yet — tap Scan."))
             return
         }
-        devices.forEach { d ->
-            val row = android.widget.LinearLayout(this).apply {
-                layoutParams = android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT)
-                orientation = android.widget.LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, dp(4))
-            }
-            val info = TextView(this).apply {
-                layoutParams = android.widget.LinearLayout.LayoutParams(0,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                textSize = 13f
-                val flag = if (d.isNew) "⚠ " else ""
-                text = "$flag${d.kind} · ${d.label}\n${d.id} · ${d.rssi} dBm · ${ago(d.lastSeen)}"
-            }
-            val ignoreBtn = Button(this).apply {
-                text = "Ignore"
-                setOnClickListener {
-                    scanner.ignore(d.id); store.addIgnored(d.id)
-                    log("Ignoring ${d.label} [${d.id}]")
-                    renderDevices(); refreshStatus()
-                }
-            }
-            row.addView(info); row.addView(ignoreBtn)
-            deviceListView.addView(row)
+        val rows = buildDeviceRows(snap)
+        val shown = if (showAllDevices) rows else rows.take(maxRows)
+        shown.forEach { r -> deviceListView.addView(deviceRowView(r)) }
+        if (rows.size > maxRows) {
+            deviceListView.addView(compactButton(
+                if (showAllDevices) "Show fewer" else "Show all (${rows.size})") {
+                showAllDevices = !showAllDevices; renderDevices()
+            })
         }
+    }
+
+    private data class DevRow(
+        val title: String, val sub: String, val isNew: Boolean,
+        val ids: List<String>, val rssi: Int
+    )
+
+    private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
+        val rows = ArrayList<DevRow>()
+        snap.filter { it.kind == SeenDevice.Kind.BLE }.forEach { d ->
+            rows += DevRow(
+                "BLE · ${d.label}",
+                "${d.id} · ${d.rssi} dBm · ${ago(d.lastSeen)}",
+                newIds.contains(d.id), listOf(d.id), d.rssi
+            )
+        }
+        // Group Wi-Fi by SSID so one router doesn't take many rows.
+        snap.filter { it.kind == SeenDevice.Kind.WIFI }
+            .groupBy { it.label }
+            .forEach { (ssid, aps) ->
+                val strongest = aps.maxByOrNull { it.rssi } ?: return@forEach
+                val extra = if (aps.size > 1) " · ${aps.size} APs" else ""
+                rows += DevRow(
+                    "Wi-Fi · $ssid",
+                    "${strongest.rssi} dBm$extra · ${ago(strongest.lastSeen)}",
+                    aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi
+                )
+            }
+        return rows.sortedByDescending { it.rssi }
+    }
+
+    private fun deviceRowView(r: DevRow): android.view.View {
+        val row = android.widget.LinearLayout(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT)
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val info = TextView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(0,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            textSize = 13f
+            text = "${if (r.isNew) "⚠ " else ""}${r.title}\n${r.sub}"
+        }
+        row.addView(info)
+        row.addView(compactButton("Ignore") { ignoreDevices(r) })
+        return row
+    }
+
+    private fun ignoreDevices(r: DevRow) {
+        r.ids.forEach { scanner.ignore(it); store.addIgnored(it) }
+        renderDevices(); refreshStatus()
+        com.google.android.material.snackbar.Snackbar.make(
+            findViewById(android.R.id.content),
+            "Ignored ${r.title}",
+            com.google.android.material.snackbar.Snackbar.LENGTH_LONG
+        ).setAction("Undo") {
+            r.ids.forEach { scanner.unignore(it); store.removeIgnored(it) }
+            renderDevices(); refreshStatus()
+        }.show()
+    }
+
+    private fun compactButton(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        textSize = 12f
+        minWidth = 0; minimumWidth = 0
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        setOnClickListener { onClick() }
     }
 
     // ---- NFC wallet ----
@@ -149,15 +204,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 val title = if (c.label.isNotBlank()) c.label else c.uid
                 text = "$title\n${c.tech.joinToString(",")} · ${dateFmt.format(Date(c.at))}"
             }
-            val rename = Button(this).apply { text = "Rename"; setOnClickListener { renameDialog(c) } }
-            val del = Button(this).apply {
-                text = "Delete"
-                setOnClickListener {
-                    store.deleteCard(c.key); log("Deleted card ${c.uid}")
-                    renderWallet(); refreshStatus()
-                }
-            }
-            row.addView(info); row.addView(rename); row.addView(del)
+            row.addView(info)
+            row.addView(compactButton("Rename") { renameDialog(c) })
+            row.addView(compactButton("Delete") { confirmDelete(c) })
             walletListView.addView(row)
         }
     }
@@ -174,6 +223,51 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun confirmDelete(c: com.example.multitool.StoredCard) {
+        val name = if (c.label.isNotBlank()) c.label else c.uid
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Delete card?")
+            .setMessage("Remove \"$name\" from your wallet? This can't be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                store.deleteCard(c.key); log("Deleted card ${c.uid}")
+                renderWallet(); refreshStatus()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun toggleMonitor() {
+        val svc = Intent(this, MonitorService::class.java)
+        if (MonitorService.running) {
+            stopService(svc)
+            log("Background watch stopped.")
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(
+                    this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+            }
+            if (!btEnabled() || !hasScanPerms()) {
+                log("Background watch needs Bluetooth on and the nearby-devices permission.")
+            } else {
+                startForegroundService(svc)
+                log("Background watch started — you'll get a notification for unknown devices.")
+            }
+        }
+        updateMonitorBtn()
+    }
+
+    private fun updateMonitorBtn() {
+        findViewById<Button>(R.id.btnMonitor).text =
+            if (MonitorService.running) "Stop background watch" else "Start background watch"
+    }
+
+    private fun updateNfcBtn() {
+        findViewById<Button>(R.id.btnNfc).text =
+            if (NfcReader.isAvailable(this)) "Ready — tap a tag" else "NFC is off"
     }
 
     private fun hint(s: String) = TextView(this).apply { text = s; textSize = 13f }
@@ -229,6 +323,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             return
         }
         newThisSession = 0
+        newIds.clear()
         scanner.startBle()
         scanner.startWifi()
         scanBtn.text = "Stop scan"
@@ -261,7 +356,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         runOnUiThread {
             if (device.isNew) {
                 newThisSession++
-                log("⚠ NEW ${device.kind} ${device.label} [${device.id}] ${device.rssi}dBm")
+                newIds.add(device.id)   // keep it flagged for the session
                 refreshStatus()
                 renderDevices()
             }
@@ -282,6 +377,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         refreshStatus()
         renderDevices()
         renderWallet()
+        updateMonitorBtn()
+        updateNfcBtn()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -296,6 +393,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     private fun log(msg: String) {
-        logView.text = "[${fmt.format(Date())}] $msg\n\n${logView.text}"
+        // Keep only the most recent entries so the log can't push the UI off-screen.
+        val entries = (listOf("[${fmt.format(Date())}] $msg") +
+            logView.text.toString().split("\n\n")).take(12)
+        logView.text = entries.joinToString("\n\n")
     }
 }

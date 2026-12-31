@@ -99,6 +99,11 @@ class Store(context: Context) {
         if (set.add(id)) prefs.edit().putString("ignored", JSONArray(set.toList()).toString()).apply()
     }
 
+    fun removeIgnored(id: String) {
+        val set = loadIgnored().toMutableSet()
+        if (set.remove(id)) prefs.edit().putString("ignored", JSONArray(set.toList()).toString()).apply()
+    }
+
     // ---- Seen devices ----
     fun saveDevices(devices: List<SeenDevice>) {
         val arr = JSONArray()
