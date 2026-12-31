@@ -40,7 +40,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             if (NfcReader.isAvailable(this)) log("Tap a tag against the phone…")
             else log("NFC is off or unavailable.")
         }
-        findViewById<Button>(R.id.btnScan).setOnClickListener { startScan() }
+        findViewById<Button>(R.id.btnScan).setOnClickListener { toggleScan() }
         findViewById<Button>(R.id.btnIr).setOnClickListener {
             val code = IrRemote.builtIn.first()
             val ok = IrRemote.transmit(this, code)
@@ -63,10 +63,47 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         ActivityCompat.requestPermissions(this, perms.toTypedArray(), 1)
     }
 
-    private fun startScan() {
-        log("Scanning BT + Wi-Fi…")
+    private fun toggleScan() {
+        if (scanner.isScanning()) {
+            scanner.stopBle(); scanner.stopWifi()
+            store.saveDevices(scanner.snapshot())
+            log("Stopped scanning.")
+            return
+        }
+        // Report anything that will stop the scan from returning results, rather
+        // than silently claiming to scan.
+        val blocked = mutableListOf<String>()
+        if (!hasScanPerms()) blocked += "nearby-devices/location permission (not granted)"
+        if (!btEnabled()) blocked += "Bluetooth is off (needed to find BT devices)"
+        if (!locationOn()) blocked += "Location is off (Android needs it to list Wi-Fi/BT)"
+        if (blocked.isNotEmpty()) {
+            log("Can't scan yet:\n  - " + blocked.joinToString("\n  - "))
+            return
+        }
         scanner.startBle()
         scanner.startWifi()
+        log("Scanning BT + Wi-Fi… tap again to stop. New devices are flagged ⚠.")
+    }
+
+    private fun hasScanPerms(): Boolean {
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            Manifest.permission.BLUETOOTH_SCAN else Manifest.permission.ACCESS_FINE_LOCATION
+        return checkSelfPermission(needed) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun btEnabled(): Boolean {
+        val mgr = getSystemService(android.content.Context.BLUETOOTH_SERVICE)
+                as? android.bluetooth.BluetoothManager
+        return mgr?.adapter?.isEnabled == true
+    }
+
+    private fun locationOn(): Boolean {
+        val lm = getSystemService(android.content.Context.LOCATION_SERVICE)
+                as? android.location.LocationManager ?: return false
+        return lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
     }
 
     override fun onUpdate(device: SeenDevice) {

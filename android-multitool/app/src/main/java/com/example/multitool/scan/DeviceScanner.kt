@@ -65,8 +65,10 @@ class DeviceScanner(private val context: Context) {
 
     @SuppressLint("MissingPermission") // caller must hold BLUETOOTH_SCAN / location
     fun startBle() {
+        if (bleCallback != null) return          // already scanning — don't leak a second scan
         if (!hasBlePermission()) return
         val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
+        if (mgr.adapter?.isEnabled != true) return
         val scanner = mgr.adapter?.bluetoothLeScanner ?: return
         val cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -90,6 +92,7 @@ class DeviceScanner(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startWifi() {
+        if (wifiReceiver != null) return         // already scanning
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
         val rx = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
@@ -117,6 +120,8 @@ class DeviceScanner(private val context: Context) {
             Manifest.permission.BLUETOOTH_SCAN else Manifest.permission.ACCESS_FINE_LOCATION
         return context.checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
+
+    fun isScanning(): Boolean = bleCallback != null || wifiReceiver != null
 
     fun snapshot(): List<SeenDevice> = known.values.sortedByDescending { it.lastSeen }
 }
