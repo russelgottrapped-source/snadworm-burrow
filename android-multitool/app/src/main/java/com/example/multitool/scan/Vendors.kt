@@ -33,13 +33,11 @@ object Vendors {
         "00:1D:A5" to "Wireless (OUI)", "00:0C:29" to "VMware"
     )
 
-    /** A short vendor/kind hint, or null when nothing useful can be said. */
-    fun describe(id: String): String? {
-        val mac = id.uppercase()
-        val firstOctet = mac.substringBefore(':').toIntOrNull(16) ?: return null
-        // Locally-administered bit (0x02) => randomized/private address: no real vendor.
-        if (firstOctet and 0x02 != 0) return "random address"
-        val oui = mac.take(8)                 // "XX:XX:XX"
-        return OUI[oui] ?: "OUI $oui"
-    }
+    /**
+     * The hardware maker for this address, or null when we can't say. We only
+     * return a name that's actually in the table — guessing from the raw OUI is
+     * unreliable (BLE/Wi-Fi addresses are often randomized), so we stay quiet
+     * rather than mislabel.
+     */
+    fun describe(id: String): String? = OUI[id.uppercase().take(8)]
 }

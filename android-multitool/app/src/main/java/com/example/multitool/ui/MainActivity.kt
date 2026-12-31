@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private lateinit var walletListView: android.widget.LinearLayout
     private var newThisSession = 0
     private val newIds = HashSet<String>()      // stays ⚠ for the session even after re-seen
+    private val seenThisScan = HashSet<String>() // ids seen during the current scan (for history)
     private var showAllDevices = false
     private var pendingWrite: android.nfc.NdefMessage? = null
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -179,11 +180,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         snap.filter { it.kind == SeenDevice.Kind.BLE }.forEach { d ->
             val mine = scanner.nameOf(d.id)
             val title = if (mine != null) "★ $mine" else "BLE · ${d.label}"
-            val vendor = com.example.multitool.scan.Vendors.describe(d.id)?.let { "$it · " } ?: ""
+            val tag = com.example.multitool.scan.Vendors.describe(d.id) ?: "…${d.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$vendor${d.rssi} dBm · ${ago(d.lastSeen)}",
-                newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE, d.lastSeen
+                "$tag · ${d.rssi} dBm · ${ago(d.lastSeen)}",
+                mine == null && newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE, d.lastSeen
             )
         }
         val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }
@@ -194,20 +195,24 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 val strongest = aps.maxByOrNull { it.rssi } ?: return@forEach
                 val extra = if (aps.size > 1) " · ${aps.size} APs" else ""
                 val vendor = com.example.multitool.scan.Vendors.describe(strongest.id)?.let { "$it · " } ?: ""
+                val mine = aps.firstNotNullOfOrNull { scanner.nameOf(it.id) }
+                val title = if (mine != null) "★ $mine" else "Wi-Fi · $ssid"
                 rows += DevRow(
-                    "Wi-Fi · $ssid",
+                    title,
                     "$vendor${strongest.rssi} dBm$extra · ${ago(strongest.lastSeen)}",
-                    aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
+                    mine == null && aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
                     SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen }
                 )
             }
         // Hidden networks: one row each (different BSSIDs are different APs).
         wifi.filter { it.label == "(hidden)" }.forEach { ap ->
             val vendor = com.example.multitool.scan.Vendors.describe(ap.id)?.let { "$it · " } ?: ""
+            val mine = scanner.nameOf(ap.id)
+            val title = if (mine != null) "★ $mine" else "Wi-Fi · (hidden) …${ap.id.takeLast(8)}"
             rows += DevRow(
-                "Wi-Fi · (hidden) …${ap.id.takeLast(8)}",
+                title,
                 "$vendor${ap.rssi} dBm · ${ago(ap.lastSeen)}",
-                newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI, ap.lastSeen
+                mine == null && newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI, ap.lastSeen
             )
         }
         // New first, then most-recently-seen, then strongest — so devices here *now*
@@ -576,9 +581,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
     }
 
-    /** Minimal CSV escaping. */
-    private fun csv(s: String): String =
-        if (s.any { it == ',' || it == '"' || it == '\n' }) "\"${s.replace("\"", "\"\"")}\"" else s
+    /** CSV escaping + spreadsheet-formula neutralising (a device name is attacker-chosen). */
+    private fun csv(s: String): String {
+        // A leading =,+,-,@ can execute as a formula in Excel/Sheets — prefix with '.
+        val safe = if (s.isNotEmpty() && s[0] in "=+-@") "'$s" else s
+        return if (safe.any { it == ',' || it == '"' || it == '\n' })
+            "\"${safe.replace("\"", "\"\"")}\"" else safe
+    }
 
     private fun lockLabel(writable: Boolean?) = when (writable) {
         true -> " · Writable"
@@ -622,7 +631,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         if (scanner.isScanning()) {
             scanner.stopBle(); scanner.stopWifi()
             store.saveDevices(scanner.snapshot())
-            store.appendScanSession(scanner.snapshot().size, newThisSession)
+            store.appendScanSession(seenThisScan.size, newThisSession)
             scanBtn.text = "Scan BT + Wi-Fi"
             log("Stopped scanning. $newThisSession new device(s) this session.")
             refreshStatus()
@@ -641,6 +650,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
         newThisSession = 0
         newIds.clear()
+        seenThisScan.clear()
         reseedKnown()   // don't re-flag devices the background watch already logged
         scanner.startBle()
         scanner.startWifi()
@@ -672,6 +682,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     override fun onUpdate(device: SeenDevice) {
         runOnUiThread {
+            seenThisScan.add(device.id)   // count everything seen this scan (for history)
             if (device.isNew) {
                 newThisSession++
                 newIds.add(device.id)   // keep it flagged for the session
