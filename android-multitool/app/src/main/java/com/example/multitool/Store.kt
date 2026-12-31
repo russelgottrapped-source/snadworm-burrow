@@ -165,8 +165,13 @@ class Store(context: Context) {
             merged[d.id] = if (ex == null || d.lastSeen >= ex.lastSeen)
                 d.copy(firstSeen = minOf(d.firstSeen, ex?.firstSeen ?: d.firstSeen)) else ex
         }
+        // Keep your named devices forever; drop unnamed ones not seen in 30 days, so
+        // the list can't grow without bound as real tags rotate their address.
+        val named = loadNamed()
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
         val arr = JSONArray()
         merged.values.forEach { d ->
+            if (!named.containsKey(d.id) && d.lastSeen < cutoff) return@forEach
             arr.put(JSONObject().apply {
                 put("kind", d.kind.name)
                 put("id", d.id)

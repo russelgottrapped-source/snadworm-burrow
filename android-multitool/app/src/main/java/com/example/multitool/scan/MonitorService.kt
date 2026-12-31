@@ -51,6 +51,17 @@ class MonitorService : Service() {
     private val follow = FollowDetector()
     private var loc: Location? = null            // freshest location (from our own updates)
 
+    // Save sightings roughly once a minute so "last seen" stays current while the watch
+    // runs (a follow warning can take 10+ min, by which point a tag would otherwise look
+    // long gone and sink below newer devices).
+    private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val saveTick = object : Runnable {
+        override fun run() {
+            runCatching { store.saveDevices(scanner.snapshot()) }
+            saveHandler.postDelayed(this, 60_000L)
+        }
+    }
+
     /** When Bluetooth or Location is toggled, restart the scan so it resumes once they return. */
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { if (running) restartScan() }
@@ -109,6 +120,8 @@ class MonitorService : Service() {
             scanner.startBle(filters = trackerFilters())
             startLocationUpdates()
             running = true
+            saveHandler.removeCallbacks(saveTick)
+            saveHandler.postDelayed(saveTick, 60_000L)
         } catch (t: Throwable) {
             // e.g. missing foreground-service permission — fail safe instead of crashing.
             running = false
@@ -119,6 +132,7 @@ class MonitorService : Service() {
 
     override fun onDestroy() {
         running = false
+        saveHandler.removeCallbacks(saveTick)
         scanner.stopBle()
         runCatching { (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.removeUpdates(locListener) }
         runCatching { unregisterReceiver(stateReceiver) }
@@ -193,8 +207,10 @@ class MonitorService : Service() {
 
         // Anti-stalking: flag a tracker that keeps following you (new or seen before).
         val l = freshLoc()   // only a recent, decent-accuracy fix counts as a "place"
-        if (follow.observe(device.id, System.currentTimeMillis(), l?.latitude, l?.longitude))
+        if (follow.observe(device.id, System.currentTimeMillis(), l?.latitude, l?.longitude)) {
+            runCatching { store.saveDevices(scanner.snapshot()) }   // fresh "last seen" before warning
             alertFollow(device)
+        }
 
         val strong = device.rssi >= STRONG_RSSI
         val persists = System.currentTimeMillis() - device.firstSeen >= PERSIST_MS
