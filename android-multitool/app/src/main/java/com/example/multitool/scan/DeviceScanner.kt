@@ -60,7 +60,9 @@ class DeviceScanner(private val context: Context) {
     /** Seed the known-set from storage so previously-seen devices aren't flagged as new. */
     fun seedKnown(devices: List<SeenDevice>) {
         devices.forEach {
-            known[it.id] = it.copy(isNew = false)
+            // Don't let an older saved entry replace a fresher one we already hold.
+            val ex = known[it.id]
+            if (ex == null || it.lastSeen >= ex.lastSeen) known[it.id] = it.copy(isNew = false)
             realName(it.label)?.let { n -> knownNames.add(n) }
         }
     }

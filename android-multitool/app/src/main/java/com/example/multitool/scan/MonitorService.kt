@@ -184,7 +184,12 @@ class MonitorService : Service() {
         // scan at home must not silence a tracker that's genuinely following you.
         if (scanner.nameOf(device.id) != null) return
 
-        if (unknownIds.add(device.id)) updateSummary()
+        if (unknownIds.add(device.id)) {
+            updateSummary()
+            // Persist a newly-found tracker right away, so you can open the app from
+            // the alert and find it in the Nearby list (was only saved on stop before).
+            store.saveDevices(scanner.snapshot())
+        }
 
         // Anti-stalking: flag a tracker that keeps following you (new or seen before).
         val l = freshLoc()   // only a recent, decent-accuracy fix counts as a "place"

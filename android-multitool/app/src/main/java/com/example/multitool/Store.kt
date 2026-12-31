@@ -150,9 +150,23 @@ class Store(context: Context) {
     }
 
     // ---- Seen devices ----
+    /**
+     * Merge [devices] into the saved set by id, keeping the most recent sighting of
+     * each. The watch and the foreground scan each hold their own view, so a plain
+     * overwrite from one would wipe what the other found — merging keeps both, and a
+     * stale copy can never replace a fresher one.
+     */
     fun saveDevices(devices: List<SeenDevice>) {
-        val arr = JSONArray()
+        val merged = LinkedHashMap<String, SeenDevice>()
+        loadDevices().forEach { merged[it.id] = it }
         devices.forEach { d ->
+            val ex = merged[d.id]
+            // Keep the newer sighting; preserve the earliest firstSeen we know of.
+            merged[d.id] = if (ex == null || d.lastSeen >= ex.lastSeen)
+                d.copy(firstSeen = minOf(d.firstSeen, ex?.firstSeen ?: d.firstSeen)) else ex
+        }
+        val arr = JSONArray()
+        merged.values.forEach { d ->
             arr.put(JSONObject().apply {
                 put("kind", d.kind.name)
                 put("id", d.id)
