@@ -103,7 +103,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val shown = if (showAllDevices) rows else rows.take(maxRows)
             shown.forEach { r -> deviceListView.addView(deviceRowView(r)) }
             if (rows.size > maxRows) {
-                deviceListView.addView(compactButton(
+                deviceListView.addView(listActionButton(
                     if (showAllDevices) "Show fewer" else "Show all (${rows.size})") {
                     showAllDevices = !showAllDevices; renderDevices()
                 })
@@ -112,12 +112,20 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         // Let the user get ignored devices back.
         val ignored = store.loadIgnored()
         if (ignored.isNotEmpty()) {
-            deviceListView.addView(compactButton("Un-ignore all (${ignored.size})") {
+            deviceListView.addView(listActionButton("Un-ignore all") {
                 ignored.forEach { scanner.unignore(it); store.removeIgnored(it) }
                 renderDevices(); refreshStatus()
             })
         }
     }
+
+    /** A compact button for the list itself: left-aligned with a little top gap. */
+    private fun listActionButton(label: String, onClick: () -> Unit) =
+        compactButton(label, onClick).apply {
+            (layoutParams as android.widget.LinearLayout.LayoutParams).apply {
+                marginStart = 0; topMargin = dp(8)
+            }
+        }
 
     private data class DevRow(
         val title: String, val sub: String, val isNew: Boolean,
@@ -197,10 +205,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             text = label
             textSize = 12f
             minWidth = 0; minimumWidth = 0
-            minHeight = 0; minimumHeight = 0
             insetTop = 0; insetBottom = 0
             cornerRadius = dp(6)
-            setPadding(dp(12), dp(2), dp(12), dp(2))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            // Keep the default ~48dp min height for a comfortable tap target.
             layoutParams = android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
@@ -230,7 +238,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 textSize = 13f
                 val title = if (c.label.isNotBlank()) c.label else c.uid
-                text = "$title\n${c.tech.joinToString(",")} · ${dateFmt.format(Date(c.at))}"
+                text = "$title\n${c.tech.joinToString(", ")}\n${dateFmt.format(Date(c.at))}"
             }
             row.addView(info)
             row.addView(compactButton("Rename") { renameDialog(c) })
