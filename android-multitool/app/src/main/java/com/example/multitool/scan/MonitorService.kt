@@ -89,7 +89,10 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_MARK_MINE) {
             intent.getStringExtra(EXTRA_ID)?.let { id -> markMine(id) }
-            if (running) return START_STICKY   // already watching; just stop alarming on it
+            // Marking a tag as mine must never (re)start the watch. If it's off, just
+            // save the tag and stay off.
+            if (!running) { stopSelf(); return START_NOT_STICKY }
+            return START_STICKY
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -120,6 +123,8 @@ class MonitorService : Service() {
         runCatching { (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.removeUpdates(locListener) }
         runCatching { unregisterReceiver(stateReceiver) }
         store.saveDevices(scanner.snapshot())
+        // Clear stale tracker alerts so a stopped watch doesn't leave warnings on screen.
+        runCatching { NotificationManagerCompat.from(this).cancelAll() }
         super.onDestroy()
     }
 
@@ -213,6 +218,16 @@ class MonitorService : Service() {
         updateSummary()
     }
 
+    /** Tapping a tracker alert opens the app straight on the Nearby-devices panel. */
+    private fun openAppPending(): PendingIntent {
+        val i = Intent(this, com.example.multitool.ui.MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("open_nearby", true)
+        var flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags = flags or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getActivity(this, 101, i, flags)
+    }
+
     private fun minePending(id: String): PendingIntent {
         val i = Intent(this, MonitorService::class.java)
             .setAction(ACTION_MARK_MINE).putExtra(EXTRA_ID, id)
@@ -226,6 +241,7 @@ class MonitorService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker following you")
             .setContentText("${device.label} · ${follow.reason(device.id)}. Tap to review.")
+            .setContentIntent(openAppPending())
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, "That's mine", minePending(device.id))
@@ -235,10 +251,15 @@ class MonitorService : Service() {
 
     private fun updateSummary() {
         val n = unknownIds.size
+        if (n == 0) {   // nothing to summarise — don't leave "0 trackers nearby" on screen
+            NotificationManagerCompat.from(this).cancel(SUMMARY_ID)
+            return
+        }
         val note = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle(if (n == 1) "1 tracker nearby" else "$n trackers nearby")
             .setContentText("Open the app to review them.")
+            .setContentIntent(openAppPending())
             .setOnlyAlertOnce(true)   // update silently after the first
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -251,6 +272,7 @@ class MonitorService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker $why")
             .setContentText("${device.label} · ${device.id} · ${device.rssi} dBm")
+            .setContentIntent(openAppPending())
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, "That's mine", minePending(device.id))

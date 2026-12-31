@@ -133,6 +133,15 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         renderDevices()
         renderWallet()
         requestPerms()
+        openNearbyIfRequested(intent)
+    }
+
+    /** A tracker alert taps into the app here — jump straight to the Nearby panel. */
+    private fun openNearbyIfRequested(intent: Intent?) {
+        if (intent?.getBooleanExtra("open_nearby", false) == true) {
+            findViewById<View>(R.id.panelNearby).visibility = View.GONE  // force a clean open
+            togglePanel(R.id.panelNearby)
+        }
     }
 
     // ---- Device list ----
@@ -733,6 +742,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        openNearbyIfRequested(intent)
         // Armed to write? Write to the tapped tag instead of reading it into the wallet.
         pendingWrite?.let { msg ->
             val tag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
