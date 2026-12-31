@@ -2,6 +2,7 @@ package com.example.multitool.scan
 
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.app.PendingIntent
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -38,6 +39,8 @@ class MonitorService : Service() {
         const val SUMMARY_ID = 2
         private const val STRONG_RSSI = -65          // physically very close
         private const val PERSIST_MS = 3 * 60_000L   // still around after a few minutes
+        const val ACTION_MARK_MINE = "com.example.multitool.MARK_MINE"
+        const val EXTRA_ID = "id"
         @Volatile var running = false
     }
 
@@ -84,6 +87,10 @@ class MonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_MARK_MINE) {
+            intent.getStringExtra(EXTRA_ID)?.let { id -> markMine(id) }
+            if (running) return START_STICKY   // already watching; just stop alarming on it
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 // Declare location only when we actually hold it, so a user who granted
@@ -167,12 +174,14 @@ class MonitorService : Service() {
      */
     private fun onSeen(device: SeenDevice) {
         if (!canNotify()) return
-        if (device.isNew && unknownIds.add(device.id)) updateSummary()
+        // Skip only a tag you've named as your own (ignored devices never reach here).
+        // Every other tracker is watched whether or not we've seen it before — a single
+        // scan at home must not silence a tracker that's genuinely following you.
+        if (scanner.nameOf(device.id) != null) return
 
-        // Only an *unknown* device earns a loud alert — not your own/known gear.
-        if (device.id !in unknownIds) return
+        if (unknownIds.add(device.id)) updateSummary()
 
-        // Anti-stalking: flag an unknown device that keeps following you.
+        // Anti-stalking: flag a tracker that keeps following you (new or seen before).
         val l = freshLoc()   // only a recent, decent-accuracy fix counts as a "place"
         if (follow.observe(device.id, System.currentTimeMillis(), l?.latitude, l?.longitude))
             alertFollow(device)
@@ -191,6 +200,27 @@ class MonitorService : Service() {
         return if (ageOk && accOk) l else null
     }
 
+    /** Add this tag to your own-devices allowlist (from the "That's mine" notification
+     *  action) so the watch stops alarming on it, and clear its live alerts. */
+    private fun markMine(id: String) {
+        scanner.setName(id, "My tracker")
+        store.setName(id, "My tracker")
+        unknownIds.remove(id)
+        promoted.remove(id)
+        val nm = NotificationManagerCompat.from(this)
+        nm.cancel(id.hashCode())
+        nm.cancel(("follow" + id).hashCode())
+        updateSummary()
+    }
+
+    private fun minePending(id: String): PendingIntent {
+        val i = Intent(this, MonitorService::class.java)
+            .setAction(ACTION_MARK_MINE).putExtra(EXTRA_ID, id)
+        var flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags = flags or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getService(this, ("mine" + id).hashCode(), i, flags)
+    }
+
     private fun alertFollow(device: SeenDevice) {
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
@@ -198,6 +228,7 @@ class MonitorService : Service() {
             .setContentText("${device.label} · ${follow.reason(device.id)}. Tap to review.")
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(0, "That's mine", minePending(device.id))
             .build()
         NotificationManagerCompat.from(this).notify(("follow" + device.id).hashCode(), n)
     }
@@ -206,7 +237,7 @@ class MonitorService : Service() {
         val n = unknownIds.size
         val note = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle(if (n == 1) "1 unknown device nearby" else "$n unknown devices nearby")
+            .setContentTitle(if (n == 1) "1 tracker nearby" else "$n trackers nearby")
             .setContentText("Open the app to review them.")
             .setOnlyAlertOnce(true)   // update silently after the first
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -218,10 +249,11 @@ class MonitorService : Service() {
         val why = if (device.rssi >= STRONG_RSSI) "very close" else "nearby for a while"
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle("Unknown device $why")
+            .setContentTitle("Possible tracker $why")
             .setContentText("${device.label} · ${device.id} · ${device.rssi} dBm")
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(0, "That's mine", minePending(device.id))
             .build()
         NotificationManagerCompat.from(this).notify(device.id.hashCode(), n)
     }

@@ -51,11 +51,17 @@ class DeviceScanner(private val context: Context) {
     private fun meaningful(label: String) =
         label.isNotBlank() && label != "(unknown)" && label != "(hidden)"
 
+    // Synthetic tracker-brand tags (from trackerBrand) are shared across many distinct
+    // tags, so they must NOT act as a device's own name for MAC-rotation dedup — otherwise
+    // the second AirTag/SmartTag of the same brand looks "already seen" and never alerts.
+    private fun realName(label: String): String? =
+        if (meaningful(label) && label !in BRAND_LABELS) label else null
+
     /** Seed the known-set from storage so previously-seen devices aren't flagged as new. */
     fun seedKnown(devices: List<SeenDevice>) {
         devices.forEach {
             known[it.id] = it.copy(isNew = false)
-            if (meaningful(it.label)) knownNames.add(it.label)
+            realName(it.label)?.let { n -> knownNames.add(n) }
         }
     }
 
@@ -72,7 +78,7 @@ class DeviceScanner(private val context: Context) {
     private fun record(kind: SeenDevice.Kind, id: String, label: String, rssi: Int) {
         if (ignored.contains(id)) return
         val now = System.currentTimeMillis()
-        val hasName = meaningful(label)
+        val real = realName(label)   // genuine advertised name, not a synthetic brand tag
         val existing = known[id]
         val dev = if (existing == null) {
             // Bluetooth only: if we've seen this exact name before, don't cry wolf —
@@ -80,7 +86,7 @@ class DeviceScanner(private val context: Context) {
             // always flagged, so a rogue AP reusing a known SSID still shows up.
             val isNew = when {
                 named.containsKey(id) -> false                      // your own device, never "unknown"
-                kind == SeenDevice.Kind.BLE -> !(hasName && knownNames.contains(label))
+                kind == SeenDevice.Kind.BLE -> !(real != null && knownNames.contains(real))
                 else -> true
             }
             SeenDevice(kind, id, label, rssi, now, now, isNew).also { known[id] = it }
@@ -90,7 +96,7 @@ class DeviceScanner(private val context: Context) {
             existing.isNew = false
             existing
         }
-        if (hasName && kind == SeenDevice.Kind.BLE) knownNames.add(label)
+        if (real != null && kind == SeenDevice.Kind.BLE) knownNames.add(real)
         listener?.onUpdate(dev)
     }
 
@@ -200,4 +206,9 @@ class DeviceScanner(private val context: Context) {
 
     fun snapshot(): List<SeenDevice> =
         known.values.filter { it.id !in ignored }.sortedByDescending { it.rssi }
+
+    companion object {
+        // Labels produced by trackerBrand(); treated as brands, never as a device's own name.
+        val BRAND_LABELS = setOf("Apple Find My", "Samsung SmartTag", "Tile", "Google Find My")
+    }
 }
