@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- CSV exports written to the app's own external files dir. -->
+    <external-files-path name="exports" path="." />
+    <files-path name="internal" path="." />
+</paths>

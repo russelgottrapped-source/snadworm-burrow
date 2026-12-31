@@ -6,6 +6,9 @@ import com.example.multitool.scan.SeenDevice
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** One recorded scan session: when it ran, how many devices, how many new. */
+data class ScanSession(val at: Long, val total: Int, val newCount: Int)
+
 /** A saved NFC card with a stable key and a user-editable label. */
 data class StoredCard(
     val key: String,
@@ -124,6 +127,26 @@ class Store(context: Context) {
     fun removeIgnored(id: String) {
         val set = loadIgnored().toMutableSet()
         if (set.remove(id)) prefs.edit().putString("ignored", JSONArray(set.toList()).toString()).apply()
+    }
+
+    // ---- Scan session history ----
+    fun appendScanSession(total: Int, newCount: Int) {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        arr.put(JSONObject().apply {
+            put("at", System.currentTimeMillis()); put("total", total); put("new", newCount)
+        })
+        val start = maxOf(0, arr.length() - 50)   // keep the last 50 sessions
+        val out = JSONArray()
+        for (i in start until arr.length()) out.put(arr.getJSONObject(i))
+        prefs.edit().putString("history", out.toString()).apply()
+    }
+
+    fun loadScanSessions(): List<ScanSession> {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            ScanSession(o.getLong("at"), o.getInt("total"), o.getInt("new"))
+        }.sortedByDescending { it.at }
     }
 
     // ---- Seen devices ----

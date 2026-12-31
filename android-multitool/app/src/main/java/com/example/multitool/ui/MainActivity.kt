@@ -92,6 +92,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             log(HidTool.run("STRING hello\nENTER"))
         }
         findViewById<Button>(R.id.btnMonitor).setOnClickListener { toggleMonitor() }
+        findViewById<Button>(R.id.btnHistory).setOnClickListener { scanHistoryDialog() }
+        findViewById<Button>(R.id.btnExport).setOnClickListener { exportCsv() }
 
         // Tile home: tapping a tile reveals that tool's panel and hides the others.
         tilePanels.forEach { (tileId, panelId) ->
@@ -462,6 +464,54 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     /** Lock state as a trailing " · …" fragment; empty when unknown (old cards). */
+    private fun scanHistoryDialog() {
+        val sessions = store.loadScanSessions()
+        val items = if (sessions.isEmpty()) arrayOf("No scans yet.")
+        else sessions.map { "${dateFmt.format(Date(it.at))} · ${it.total} devices (${it.newCount} new)" }
+            .toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Scan history")
+            .setItems(items, null)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    /** Write the current device list to a CSV in the app's files dir and offer to share it. */
+    private fun exportCsv() {
+        val devices = scanner.snapshot()
+        if (devices.isEmpty()) { log("Nothing to export yet — run a scan first."); return }
+        val sb = StringBuilder("kind,id,label,vendor,rssi_dBm,first_seen,last_seen,mine\n")
+        val iso = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        devices.forEach { d ->
+            val vendor = com.example.multitool.scan.Vendors.describe(d.id) ?: ""
+            val mine = scanner.nameOf(d.id) ?: ""
+            sb.append(listOf(
+                d.kind.name, d.id, d.label, vendor, d.rssi.toString(),
+                iso.format(Date(d.firstSeen)), iso.format(Date(d.lastSeen)), mine
+            ).joinToString(",") { csv(it) }).append("\n")
+        }
+        try {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val file = java.io.File(getExternalFilesDir(null), "scan-$stamp.csv")
+            file.writeText(sb.toString())
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "Export ${devices.size} devices"))
+            log("Exported ${devices.size} devices to ${file.name}")
+        } catch (t: Throwable) {
+            log("Export failed: ${t.message}")
+        }
+    }
+
+    /** Minimal CSV escaping. */
+    private fun csv(s: String): String =
+        if (s.any { it == ',' || it == '"' || it == '\n' }) "\"${s.replace("\"", "\"\"")}\"" else s
+
     private fun lockLabel(writable: Boolean?) = when (writable) {
         true -> " · Writable"
         false -> " · Locked (read-only)"
@@ -504,6 +554,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         if (scanner.isScanning()) {
             scanner.stopBle(); scanner.stopWifi()
             store.saveDevices(scanner.snapshot())
+            store.appendScanSession(scanner.snapshot().size, newThisSession)
             scanBtn.text = "Scan BT + Wi-Fi"
             log("Stopped scanning. $newThisSession new device(s) this session.")
             refreshStatus()

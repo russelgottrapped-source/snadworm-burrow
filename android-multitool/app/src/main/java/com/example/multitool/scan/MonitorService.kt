@@ -82,6 +82,8 @@ class MonitorService : Service() {
         if (!canNotify()) return
         if (device.isNew && unknownIds.add(device.id)) updateSummary()
 
+        // Only an *unknown* device earns a loud alert — not your own/known gear.
+        if (device.id !in unknownIds) return
         val strong = device.rssi >= STRONG_RSSI
         val persists = System.currentTimeMillis() - device.firstSeen >= PERSIST_MS
         if ((strong || persists) && promoted.add(device.id)) alertOne(device)
