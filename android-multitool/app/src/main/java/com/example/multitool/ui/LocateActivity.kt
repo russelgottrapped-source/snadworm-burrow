@@ -36,6 +36,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     private var smoothed = -100f
     private var haveReading = false
     private var lastUpdateMs = 0L
+    private var searchStartMs = 0L
 
     private lateinit var proximity: TextView
     private lateinit var rssiText: TextView
@@ -94,6 +95,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     override fun onResume() {
         super.onResume()
+        searchStartMs = System.currentTimeMillis()
         scanner.startBle(lowLatency = true)
         scanner.startWifi()
         handler.postDelayed(wifiPoke, 2000)
@@ -144,7 +146,10 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         scanner.startBle(lowLatency = true)
         scanner.startWifi()
         if (!haveReading) {
-            proximity.text = "Searching…"
+            // Wi-Fi scans get throttled by Android, so explain a long first wait.
+            val waited = System.currentTimeMillis() - searchStartMs
+            proximity.text = if (targetKind == SeenDevice.Kind.WIFI && waited > 8_000)
+                "Waiting for Android to allow a Wi-Fi scan…" else "Searching…"
             rssiText.text = ""
             return
         }

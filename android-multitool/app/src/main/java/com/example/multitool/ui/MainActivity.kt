@@ -516,9 +516,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     private fun log(msg: String) {
-        // Keep only the most recent entries so the log can't push the UI off-screen.
-        val entries = (listOf("[${fmt.format(Date())}] $msg") +
-            logView.text.toString().split("\n\n")).take(3)
-        logView.text = entries.joinToString("\n\n")
+        // Show only the latest message so the log can't push the Scan button / device list down.
+        logView.text = "[${fmt.format(Date())}] $msg"
     }
 }
