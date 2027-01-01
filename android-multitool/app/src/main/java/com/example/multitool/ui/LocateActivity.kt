@@ -37,6 +37,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     private var haveReading = false
     private var lastUpdateMs = 0L
     private var searchStartMs = 0L
+    private var lastRearmMs = 0L
 
     private lateinit var proximity: TextView
     private lateinit var rssiText: TextView
@@ -159,6 +160,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
                 targetKind != SeenDevice.Kind.WIFI && waited > 20_000 -> {
                     say("Not found nearby", R.color.danger)
                     rssiText.text = "out of range or switched off"
+                    maybeRearm()   // keep retrying: a throttled BLE scan won't restart on its own
                     return
                 }
                 targetKind == SeenDevice.Kind.WIFI && waited > 8_000 ->
@@ -174,9 +176,21 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
             trend.text = ""
             meter.progress = 0
             rssiText.text = "last seen ${age}s ago"
+            maybeRearm()   // re-arm in case Android quietly throttled the scan, not the tag leaving
         } else {
             rssiText.text = "${signalBars(smoothed)} · ${age}s ago"
         }
+    }
+
+    /** A BLE scan that Android silently throttled (too many start/stops in 30s) won't recover
+     *  from an idempotent startBle — force a fresh scan, but at most once per 25s so we don't
+     *  trip the throttle ourselves. */
+    private fun maybeRearm() {
+        if (targetKind != SeenDevice.Kind.BLE) return
+        val now = System.currentTimeMillis()
+        if (now - lastRearmMs < 25_000) return
+        lastRearmMs = now
+        scanner.stopBle(); scanner.startBle(lowLatency = true)
     }
 
     /** Set the big proximity line with a colour that matches its meaning. */

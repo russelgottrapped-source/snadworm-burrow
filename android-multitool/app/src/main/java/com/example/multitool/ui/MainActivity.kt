@@ -38,6 +38,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private var pendingWrite: android.nfc.NdefMessage? = null
     private var lastSeenAnyMs = 0L              // last time ANY device reported (to spot a dead scan)
     private var lastRearmMs = 0L                // last scan re-arm, to stay under Android's rate limit
+    private var navigatingInApp = false         // hopping to Locate / a share sheet — not a scan end
 
     companion object {
         // Survives activity recreation (e.g. when a notification opens Locate on top and
@@ -59,6 +60,17 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 renderDevices(); refreshStatus()
                 uiHandler.postDelayed(this, 1500)
             }
+        }
+    }
+
+    // After Stop there's no scan ticker, so the list used to freeze at "0s ago". This ages the
+    // rows for a short window so they settle to "not seen now" honestly, then stops itself.
+    private var ageTicks = 0
+    private val ageTick = object : Runnable {
+        override fun run() {
+            if (scanner.isScanning()) return   // the scan ticker is aging it instead
+            renderDevices(); refreshStatus()
+            if (++ageTicks < 30) uiHandler.postDelayed(this, 2000)   // ~60s, covers Wi-Fi staleness
         }
     }
 
@@ -149,6 +161,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             if (NfcReader.isAvailable(this)) log("Hold a tag/card to the back of the phone…")
             else {
                 log("NFC is off — opening settings so you can turn it on.")
+                navigatingInApp = true   // settings round-trip, not a scan end
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_NFC_SETTINGS)) }
                     .onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)) } }
             }
@@ -212,7 +225,12 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     /** A tracker alert taps into the app here — jump straight to the Nearby panel. */
     private fun openNearbyIfRequested(intent: Intent?) {
-        if (intent?.getBooleanExtra("open_nearby", false) == true) {
+        if (intent?.getBooleanExtra("open_nearby", false) == true) openNearbyPanel()
+    }
+
+    /** Reveal the Nearby panel (where the Stop button lives). */
+    private fun openNearbyPanel() {
+        if (findViewById<View>(R.id.panelNearby).visibility != View.VISIBLE) {
             findViewById<View>(R.id.panelNearby).visibility = View.GONE  // force a clean open
             togglePanel(R.id.panelNearby)
         }
@@ -396,7 +414,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Name this as your device")
             .setMessage("Your own devices are kept in an allowlist and never flagged as unknown.")
-            .setView(input)
+            .setView(padForDialog(input))
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim()
                 r.ids.forEach { scanner.setName(it, name); store.setName(it, name) }
@@ -438,11 +456,21 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     private fun startLocate(r: DevRow) {
+        navigatingInApp = true   // returning from Locate continues the same scan session
         startActivity(Intent(this, LocateActivity::class.java).apply {
             putExtra(LocateActivity.EXTRA_ID, r.ids.first())
             putExtra(LocateActivity.EXTRA_LABEL, r.title)
             putExtra(LocateActivity.EXTRA_KIND, r.kind.name)
         })
+    }
+
+    /** Wrap a dialog input in horizontal padding so it doesn't touch the dialog edges. */
+    private fun padForDialog(v: android.view.View): android.view.View {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        return android.widget.FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(v)
+        }
     }
 
     /** Tell a running background watch to re-read the allowlist/ignore-set, so a Name/Ignore/
@@ -625,6 +653,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 "permissions — and Location must be set to Precise (not Approximate). You can set " +
                 "these in Settings.")
             .setPositiveButton("Open settings") { _, _ ->
+                navigatingInApp = true   // settings round-trip, not a scan end
                 runCatching {
                     startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         android.net.Uri.fromParts("package", packageName, null)))
@@ -759,6 +788,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            navigatingInApp = true   // share sheet is a round-trip, not a scan end
             startActivity(Intent.createChooser(send, "Export ${devices.size} devices"))
             log("Exported ${devices.size} devices to ${file.name}")
         } catch (t: Throwable) {
@@ -833,6 +863,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             log("Stopped scanning. $newThisSession new device(s) this session.")
             refreshStatus()
             renderDevices()
+            ageTicks = 0                       // keep the list aging instead of frozen at "0s ago"
+            uiHandler.removeCallbacks(ageTick)
+            uiHandler.postDelayed(ageTick, 2000)
             return
         }
         // First time (or after a refusal): explain and ask, instead of a bare error.
@@ -851,12 +884,15 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun canScanNow() = hasScanPerms() && btEnabled() && locationOn()
 
     /** Begin a fresh scan. Used by the Scan button and by auto-resume when returning to the app. */
-    private fun startScanning(announce: Boolean) {
-        newThisSession = 0
-        newIds.clear()
-        seenThisScan.clear()
+    private fun startScanning(announce: Boolean, keepCounts: Boolean = false) {
+        if (!keepCounts) {
+            newThisSession = 0
+            newIds.clear()
+            seenThisScan.clear()
+        }
         lastSeenAnyMs = System.currentTimeMillis()
         lastRearmMs = System.currentTimeMillis()
+        uiHandler.removeCallbacks(ageTick)   // the scan ticker ages the list now
         reseedKnown()   // don't re-flag devices the background watch already logged
         scanner.startBle()
         scanner.startWifi()
@@ -905,6 +941,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     override fun onPause() {
         super.onPause()
         NfcReader.disableForeground(this)
+        uiHandler.removeCallbacks(ageTick)
         uiHandler.removeCallbacks(refreshTick)   // stop redrawing while not visible…
         // …but DON'T stop the scan here. A permission prompt or a settings screen only
         // pauses us; killing the scan on every pause is what made scans "die silently".
@@ -915,11 +952,16 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         // Now we're actually leaving the app. Stop the scan, save it to History, and
         // remember to resume it when the user comes back (flag is static so it survives
         // this activity being recreated when a notification opens Locate on top).
-        wantScanResume = scanner.isScanning()
+        val wasScanning = scanner.isScanning()
+        wantScanResume = wasScanning
         unregisterBtStateReceiver()
-        if (scanner.isScanning()) {
+        if (wasScanning) {
             scanner.stopBle(); scanner.stopWifi()
-            store.appendScanSession(seenThisScan.size, newThisSession)
+            // Record a History line only when the user genuinely leaves (Home/recents/lock)
+            // with something to show — not for a quick hop to Locate or the share sheet, and
+            // never an empty "0 devices" line.
+            if (!navigatingInApp && seenThisScan.isNotEmpty())
+                store.appendScanSession(seenThisScan.size, newThisSession)
         }
         store.saveDevices(scanner.snapshot())
         scanBtn.text = "Scan BT + Wi-Fi"
@@ -941,11 +983,17 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         // (e.g. tapped a notification that opened Locate). Survives recreation.
         if (wantScanResume) {
             wantScanResume = false
-            if (canScanNow()) startScanning(announce = false)
-            else log("Scan stopped — turn Bluetooth and Location back on to resume.")
+            val keep = navigatingInApp   // a Locate/share hop continues the same session
+            if (canScanNow()) {
+                startScanning(announce = false, keepCounts = keep)
+                // Land on the Nearby panel so the Stop button is visible — otherwise the scan
+                // looks like it started itself on the bare home screen with no way to stop it.
+                openNearbyPanel()
+            } else log("Scan stopped — turn Bluetooth and Location back on to resume.")
         } else if (scanner.isScanning()) {
             uiHandler.postDelayed(refreshTick, 1500)
         }
+        navigatingInApp = false
         refreshStatus()
         renderDevices()
         renderWallet()

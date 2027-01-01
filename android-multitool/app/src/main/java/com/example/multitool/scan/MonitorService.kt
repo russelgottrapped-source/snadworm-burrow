@@ -295,14 +295,6 @@ class MonitorService : Service() {
         return PendingIntent.getService(this, ("mine" + id).hashCode(), i, flags)
     }
 
-    /** Plain signal strength, to match the rest of the app (no raw dBm in alerts). */
-    private fun signalWords(rssi: Int): String = when {
-        rssi >= -55 -> "very close"
-        rssi >= -70 -> "close"
-        rssi >= -85 -> "nearby"
-        else -> "far"
-    }
-
     private fun alertFollow(device: SeenDevice) {
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
@@ -340,7 +332,7 @@ class MonitorService : Service() {
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker $why")
-            .setContentText("${device.label} · ${signalWords(device.rssi)}")
+            .setContentText("${device.label} · tap to locate it")
             .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
