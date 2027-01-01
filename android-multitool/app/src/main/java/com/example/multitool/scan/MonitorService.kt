@@ -329,6 +329,10 @@ class MonitorService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setGroup(ALERT_GROUP)
             .setGroupSummary(true)    // tapping the collapsed bundle opens the Nearby list, not home
+            // Let only real per-device alerts pop (they fire only when a tracker is close or has
+            // lingered). The summary itself stays silent, so a single weak/passing tag doesn't
+            // heads-up "Possible tracker nearby" on its own.
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .build()
         NotificationManagerCompat.from(this).notify(SUMMARY_ID, note)
     }
