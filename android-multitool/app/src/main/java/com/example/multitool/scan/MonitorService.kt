@@ -39,6 +39,7 @@ class MonitorService : Service() {
         const val SUMMARY_ID = 2
         private const val STRONG_RSSI = -65          // physically very close
         private const val PERSIST_MS = 3 * 60_000L   // still around after a few minutes
+        private const val ALERT_GROUP = "com.example.multitool.TRACKERS"
         const val ACTION_MARK_MINE = "com.example.multitool.MARK_MINE"
         const val ACTION_RESEED = "com.example.multitool.RESEED"
         const val EXTRA_ID = "id"
@@ -303,6 +304,7 @@ class MonitorService : Service() {
             .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setGroup(ALERT_GROUP)   // so the collapsed bundle header is our own summary
             .addAction(0, "That's mine", minePending(device.id))
             .build()
         NotificationManagerCompat.from(this).notify(("follow" + device.id).hashCode(), n)
@@ -323,6 +325,8 @@ class MonitorService : Service() {
             .setContentIntent(openAppPending())
             .setOnlyAlertOnce(true)   // update silently after the first
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setGroup(ALERT_GROUP)
+            .setGroupSummary(true)    // tapping the collapsed bundle opens the Nearby list, not home
             .build()
         NotificationManagerCompat.from(this).notify(SUMMARY_ID, note)
     }
@@ -336,6 +340,7 @@ class MonitorService : Service() {
             .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setGroup(ALERT_GROUP)   // so the collapsed bundle header is our own summary
             .addAction(0, "That's mine", minePending(device.id))
             .build()
         NotificationManagerCompat.from(this).notify(device.id.hashCode(), n)

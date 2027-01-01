@@ -155,12 +155,19 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         if (!haveReading) {
             val waited = System.currentTimeMillis() - searchStartMs
             when {
-                // Give up for real after ~20s of no reading at all (BLE; Wi-Fi may legitimately
-                // take longer waiting for a scan slot).
-                targetKind != SeenDevice.Kind.WIFI && waited > 20_000 -> {
-                    say("Not found nearby", R.color.danger)
-                    rssiText.text = "out of range or switched off"
+                // In a tracker finder a false "all-clear" is dangerous, so only call it "not
+                // found" after a long sustained silence — and keep it amber while we're still
+                // re-arming a possibly-throttled scan, not a confident red.
+                targetKind != SeenDevice.Kind.WIFI && waited > 60_000 -> {
+                    say("Not found nearby", R.color.warn)
+                    rssiText.text = "no signal yet — move around, or it may be out of range/off"
                     maybeRearm()   // keep retrying: a throttled BLE scan won't restart on its own
+                    return
+                }
+                targetKind != SeenDevice.Kind.WIFI && waited > 20_000 -> {
+                    say("Still searching…", R.color.warn)
+                    rssiText.text = "Bluetooth may be busy — retrying"
+                    maybeRearm()
                     return
                 }
                 targetKind == SeenDevice.Kind.WIFI && waited > 8_000 ->

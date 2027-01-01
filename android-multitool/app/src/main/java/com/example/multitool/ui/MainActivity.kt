@@ -556,7 +556,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Rename card")
-            .setView(input)
+            .setView(padForDialog(input))
             .setPositiveButton("Save") { _, _ ->
                 store.setCardLabel(c.key, input.text.toString().trim()); renderWallet()
             }
@@ -710,7 +710,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         val input = android.widget.EditText(this).apply { hint = hintText }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("$title to write")
-            .setView(input)
+            .setView(padForDialog(input))
             .setPositiveButton("Next") { _, _ ->
                 val v = input.text.toString().trim()
                 if (v.isNotEmpty()) onOk(v)
@@ -983,15 +983,23 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         // (e.g. tapped a notification that opened Locate). Survives recreation.
         if (wantScanResume) {
             wantScanResume = false
-            val keep = navigatingInApp   // a Locate/share hop continues the same session
+            val keep = navigatingInApp   // a Locate/share/settings hop continues the same session
             if (canScanNow()) {
                 startScanning(announce = false, keepCounts = keep)
-                // Land on the Nearby panel so the Stop button is visible — otherwise the scan
-                // looks like it started itself on the bare home screen with no way to stop it.
-                openNearbyPanel()
+                // On a genuine background return (Home/Back) land on the Nearby panel so the Stop
+                // button is visible — otherwise the scan looks like it started itself on the bare
+                // home screen. On an in-app hop (e.g. from the NFC panel to settings) leave the
+                // user on whatever panel they had open.
+                if (!keep) openNearbyPanel()
             } else log("Scan stopped — turn Bluetooth and Location back on to resume.")
         } else if (scanner.isScanning()) {
             uiHandler.postDelayed(refreshTick, 1500)
+        } else {
+            // Not scanning (e.g. returned after Stop): keep aging the list so it doesn't freeze
+            // at "… 2s ago".
+            ageTicks = 0
+            uiHandler.removeCallbacks(ageTick)
+            if (scanner.snapshot().isNotEmpty()) uiHandler.postDelayed(ageTick, 2000)
         }
         navigatingInApp = false
         refreshStatus()
