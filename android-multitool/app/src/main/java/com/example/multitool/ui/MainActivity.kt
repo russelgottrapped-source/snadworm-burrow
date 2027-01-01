@@ -276,18 +276,23 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         val lastSeen: Long, val isTracker: Boolean = false, val stale: Boolean = false
     )
 
-    // BLE streams continuously, so 10s gone = gone. Wi-Fi is re-scanned only ~every 30s
-    // (Android throttles it), so give it ~45s before calling a network gone.
-    private fun staleMs(kind: SeenDevice.Kind) =
-        if (kind == SeenDevice.Kind.WIFI) 45_000L else 10_000L
+    // BLE streams continuously, so 10s gone = gone for ordinary devices. But trackers (Tile,
+    // SmartTag…) advertise slowly and intermittently, so 10s made a tag that's still right there
+    // flip to "not seen now" and jump around the list — give trackers ~40s. Wi-Fi is re-scanned
+    // only ~every 30s (Android throttles it), so give it ~45s.
+    private fun staleMs(kind: SeenDevice.Kind, isTracker: Boolean = false) = when {
+        kind == SeenDevice.Kind.WIFI -> 45_000L
+        isTracker -> 40_000L
+        else -> 10_000L
+    }
 
     /** Signal strength in words, or "not seen now" once a device hasn't reported for a while
      *  (so a device you just switched off stops claiming to be "strong"). */
-    private fun signalCell(rssi: Int, lastSeen: Long, kind: SeenDevice.Kind): String =
-        if (isStale(lastSeen, kind)) "not seen now" else signalWords(rssi)
+    private fun signalCell(rssi: Int, lastSeen: Long, kind: SeenDevice.Kind, isTracker: Boolean = false): String =
+        if (isStale(lastSeen, kind, isTracker)) "not seen now" else signalWords(rssi)
 
-    private fun isStale(lastSeen: Long, kind: SeenDevice.Kind) =
-        System.currentTimeMillis() - lastSeen > staleMs(kind)
+    private fun isStale(lastSeen: Long, kind: SeenDevice.Kind, isTracker: Boolean = false) =
+        System.currentTimeMillis() - lastSeen > staleMs(kind, isTracker)
 
     private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
         val rows = ArrayList<DevRow>()
@@ -302,9 +307,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val tag = com.example.multitool.scan.Vendors.describe(d.id) ?: "…${d.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$tag · ${signalCell(d.rssi, d.lastSeen, SeenDevice.Kind.BLE)} · ${ago(d.lastSeen)}",
+                "$tag · ${signalCell(d.rssi, d.lastSeen, SeenDevice.Kind.BLE, tracker)} · ${ago(d.lastSeen)}",
                 mine == null && newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE,
-                d.lastSeen, tracker, isStale(d.lastSeen, SeenDevice.Kind.BLE)
+                d.lastSeen, tracker, isStale(d.lastSeen, SeenDevice.Kind.BLE, tracker)
             )
         }
         val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }

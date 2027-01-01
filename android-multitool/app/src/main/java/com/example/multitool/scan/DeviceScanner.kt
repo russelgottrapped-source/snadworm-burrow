@@ -21,7 +21,7 @@ import android.os.Build
 data class SeenDevice(
     val kind: Kind,
     val id: String,           // BLE MAC or Wi-Fi BSSID
-    val label: String,        // device/AP name if advertised
+    var label: String,        // device/AP name if advertised (upgraded when a better one arrives)
     var rssi: Int,
     val firstSeen: Long,
     var lastSeen: Long,
@@ -62,6 +62,15 @@ class DeviceScanner(private val context: Context) {
     private fun realName(label: String): String? =
         if (meaningful(label) && label !in BRAND_LABELS) label else null
 
+    // How good a label is: a genuine advertised name beats a recognised brand tag, which beats
+    // a placeholder. Used to UPGRADE (never downgrade) a saved label when a better one arrives —
+    // e.g. an old build saved a Tile as "(unknown)"; once we recognise the brand, show it + ⚠.
+    private fun labelRank(l: String) = when {
+        meaningful(l) && l !in BRAND_LABELS -> 2
+        l in BRAND_LABELS -> 1
+        else -> 0
+    }
+
     /** Seed the known-set from storage so previously-seen devices aren't flagged as new. */
     fun seedKnown(devices: List<SeenDevice>) {
         devices.forEach {
@@ -101,6 +110,7 @@ class DeviceScanner(private val context: Context) {
             existing.rssi = rssi
             existing.lastSeen = now
             existing.isNew = false
+            if (labelRank(label) > labelRank(existing.label)) existing.label = label
             existing
         }
         if (real != null && kind == SeenDevice.Kind.BLE) knownNames.add(real)
