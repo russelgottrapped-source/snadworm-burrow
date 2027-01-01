@@ -239,7 +239,7 @@ class MonitorService : Service() {
         updateSummary()
     }
 
-    /** Tapping a tracker alert opens the app straight on the Nearby-devices panel. */
+    /** The summary notification opens the app on the Nearby-devices panel. */
     private fun openAppPending(): PendingIntent {
         val i = Intent(this, com.example.multitool.ui.MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -247,6 +247,18 @@ class MonitorService : Service() {
         var flags = PendingIntent.FLAG_UPDATE_CURRENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags = flags or PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getActivity(this, 101, i, flags)
+    }
+
+    /** A specific tracker's alert opens Locate for that tracker, so you can walk it down. */
+    private fun openLocatePending(device: SeenDevice): PendingIntent {
+        val i = Intent(this, com.example.multitool.ui.LocateActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(com.example.multitool.ui.LocateActivity.EXTRA_ID, device.id)
+            .putExtra(com.example.multitool.ui.LocateActivity.EXTRA_LABEL, device.label)
+            .putExtra(com.example.multitool.ui.LocateActivity.EXTRA_KIND, device.kind.name)
+        var flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags = flags or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getActivity(this, ("loc" + device.id).hashCode(), i, flags)
     }
 
     private fun minePending(id: String): PendingIntent {
@@ -261,8 +273,8 @@ class MonitorService : Service() {
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker following you")
-            .setContentText("${device.label} · ${follow.reason(device.id)}. Tap to review.")
-            .setContentIntent(openAppPending())
+            .setContentText("${device.label} · ${follow.reason(device.id)}. Tap to locate it.")
+            .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, "That's mine", minePending(device.id))
@@ -272,13 +284,15 @@ class MonitorService : Service() {
 
     private fun updateSummary() {
         val n = unknownIds.size
-        if (n == 0) {   // nothing to summarise — don't leave "0 trackers nearby" on screen
+        // 0 → nothing to summarise; 1 → the per-device alert already names it, so don't
+        // also pop a vaguer "1 tracker nearby". Summarise only when there are several.
+        if (n < 2) {
             NotificationManagerCompat.from(this).cancel(SUMMARY_ID)
             return
         }
         val note = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle(if (n == 1) "1 tracker nearby" else "$n trackers nearby")
+            .setContentTitle("$n trackers nearby")
             .setContentText("Open the app to review them.")
             .setContentIntent(openAppPending())
             .setOnlyAlertOnce(true)   // update silently after the first
@@ -293,7 +307,7 @@ class MonitorService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker $why")
             .setContentText("${device.label} · ${device.id} · ${device.rssi} dBm")
-            .setContentIntent(openAppPending())
+            .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, "That's mine", minePending(device.id))

@@ -32,14 +32,23 @@ class Store(context: Context) {
 
     // ---- NFC wallet ----
     fun saveCard(card: ScannedCard) {
-        val arr = JSONArray(prefs.getString("cards", "[]"))
+        val existing = JSONArray(prefs.getString("cards", "[]"))
+        // Don't pile up a new copy every time the same card is tapped — keep one per UID,
+        // preserving any label the user gave it.
+        val arr = JSONArray()
+        var priorLabel = ""
+        for (i in 0 until existing.length()) {
+            val o = existing.getJSONObject(i)
+            if (o.optString("uid") == card.uid) { priorLabel = o.optString("label", ""); continue }
+            arr.put(o)
+        }
         arr.put(JSONObject().apply {
+            put("label", priorLabel)
             put("uid", card.uid)
             put("tech", JSONArray(card.techList))
             put("ndef", card.ndefText ?: "")
             put("size", card.maxSizeBytes)
             put("at", card.scannedAt)
-            put("label", "")
             put("tagType", card.tagType)
             if (card.writable != null) put("writable", card.writable)
         })

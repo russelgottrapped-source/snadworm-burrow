@@ -27,7 +27,6 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private lateinit var store: Store
     private lateinit var scanner: DeviceScanner
-    private lateinit var logView: TextView
     private lateinit var statusView: TextView
     private lateinit var scanBtn: Button
     private lateinit var deviceListView: android.widget.LinearLayout
@@ -37,6 +36,18 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private val seenThisScan = HashSet<String>() // ids seen during the current scan (for history)
     private var showAllDevices = false
     private var pendingWrite: android.nfc.NdefMessage? = null
+
+    // Re-draw the device list a couple of times a second while scanning, so "last seen"
+    // and signal update live instead of freezing until the next new device.
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshTick = object : Runnable {
+        override fun run() {
+            if (scanner.isScanning()) {
+                renderDevices(); refreshStatus()
+                uiHandler.postDelayed(this, 1500)
+            }
+        }
+    }
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.US)
     private val maxRows = 8
@@ -73,7 +84,6 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             it.seedIgnored(store.loadIgnored())
             it.seedNamed(store.loadNamed())
         }
-        logView = findViewById(R.id.log)
         statusView = findViewById(R.id.status)
         scanBtn = findViewById(R.id.btnScan)
         deviceListView = findViewById(R.id.deviceList)
@@ -81,7 +91,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
         findViewById<Button>(R.id.btnNfc).setOnClickListener {
             if (NfcReader.isAvailable(this)) log("Hold a tag/card to the back of the phone…")
-            else log("NFC is off or unavailable — enable NFC in system settings.")
+            else {
+                log("NFC is off — opening settings so you can turn it on.")
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_NFC_SETTINGS)) }
+                    .onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)) } }
+            }
         }
         scanBtn.setOnClickListener { toggleScan() }
         findViewById<Button>(R.id.btnWrite).setOnClickListener {
@@ -121,11 +135,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         findViewById<Button>(R.id.btnIr).isEnabled = IrRemote.hasEmitter(this)
         findViewById<Button>(R.id.btnHid).isEnabled = HidTool.isSupported()
 
-        // Tell the user up front, on the tile, when a tool can't run on this phone.
-        findViewById<TextView>(R.id.tileIrSub).text =
-            if (IrRemote.hasEmitter(this)) "Universal codes" else "Not on this phone"
-        findViewById<TextView>(R.id.tileHidSub).text =
-            if (HidTool.isSupported()) "Keystroke script" else "Not on this phone"
+        // Don't show dead tiles. Hide IR / HID entirely when this phone can't use them,
+        // so the home screen only offers what actually works here.
+        val irOk = IrRemote.hasEmitter(this)
+        val hidOk = HidTool.isSupported()
+        findViewById<View>(R.id.tileIr).visibility = if (irOk) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.tileHid).visibility = if (hidOk) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.tileIrSub).text = "Universal codes"
+        findViewById<TextView>(R.id.tileHidSub).text = "Keystroke script"
 
         updateNfcBtn()
 
@@ -181,19 +198,25 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private data class DevRow(
         val title: String, val sub: String, val isNew: Boolean,
         val ids: List<String>, val rssi: Int, val kind: SeenDevice.Kind,
-        val lastSeen: Long
+        val lastSeen: Long, val isTracker: Boolean = false
     )
 
     private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
         val rows = ArrayList<DevRow>()
         snap.filter { it.kind == SeenDevice.Kind.BLE }.forEach { d ->
             val mine = scanner.nameOf(d.id)
-            val title = if (mine != null) "★ $mine" else "BLE · ${d.label}"
+            val tracker = mine == null && d.label in DeviceScanner.BRAND_LABELS
+            val title = when {
+                mine != null -> "★ $mine"
+                tracker -> d.label           // e.g. "Apple Find My" — already meaningful
+                else -> "BLE · ${d.label}"
+            }
             val tag = com.example.multitool.scan.Vendors.describe(d.id) ?: "…${d.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$tag · ${d.rssi} dBm · ${ago(d.lastSeen)}",
-                mine == null && newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE, d.lastSeen
+                "$tag · ${signalWords(d.rssi)} · ${ago(d.lastSeen)}",
+                mine == null && newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE,
+                d.lastSeen, tracker
             )
         }
         val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }
@@ -208,7 +231,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 val title = if (mine != null) "★ $mine" else "Wi-Fi · $ssid"
                 rows += DevRow(
                     title,
-                    "$vendor${strongest.rssi} dBm$extra · ${ago(strongest.lastSeen)}",
+                    "$vendor${signalWords(strongest.rssi)}$extra · ${ago(strongest.lastSeen)}",
                     mine == null && aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
                     SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen }
                 )
@@ -220,14 +243,15 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val title = if (mine != null) "★ $mine" else "Wi-Fi · (hidden) …${ap.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$vendor${ap.rssi} dBm · ${ago(ap.lastSeen)}",
+                "$vendor${signalWords(ap.rssi)} · ${ago(ap.lastSeen)}",
                 mine == null && newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI, ap.lastSeen
             )
         }
-        // New first, then most-recently-seen, then strongest — so devices here *now*
-        // sit above stale ones the watch saved hours ago.
+        // Trackers first (they're the reason to look), then new, then most-recently-seen,
+        // then strongest — so what matters now sits above stale rows the watch saved hours ago.
         return rows.sortedWith(
-            compareByDescending<DevRow> { it.isNew }
+            compareByDescending<DevRow> { it.isTracker }
+                .thenByDescending { it.isNew }
                 .thenByDescending { it.lastSeen }
                 .thenByDescending { it.rssi }
         )
@@ -246,7 +270,11 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             layoutParams = android.widget.LinearLayout.LayoutParams(0,
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             textSize = 13f
-            text = "${if (r.isNew) "⚠ " else ""}${r.title}\n${r.sub}"
+            // ⚠ (red) marks a possible tracker; a quiet "new" marks a first-time device.
+            val mark = if (r.isTracker) "⚠ " else ""
+            val tail = if (r.isNew && !r.isTracker) "  · new" else ""
+            text = "$mark${r.title}$tail\n${r.sub}"
+            if (r.isTracker) setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
         }
         row.addView(info)
         row.addView(compactButton("Locate") { startLocate(r) })
@@ -620,6 +648,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    /** Plain-language signal strength instead of raw dBm. */
+    private fun signalWords(rssi: Int): String = when {
+        rssi >= -55 -> "●●●● strong"
+        rssi >= -70 -> "●●●○ good"
+        rssi >= -85 -> "●●○○ weak"
+        else -> "●○○○ far"
+    }
+
     private fun ago(ts: Long): String {
         val s = (System.currentTimeMillis() - ts) / 1000
         return when {
@@ -650,6 +686,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private fun toggleScan() {
         if (scanner.isScanning()) {
+            uiHandler.removeCallbacks(refreshTick)
             scanner.stopBle(); scanner.stopWifi()
             store.saveDevices(scanner.snapshot())
             store.appendScanSession(seenThisScan.size, newThisSession)
@@ -676,8 +713,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         scanner.startBle()
         scanner.startWifi()
         scanBtn.text = "Stop scan"
-        log("Scanning BT + Wi-Fi… tap Stop to end. New devices are flagged ⚠.")
+        log("Scanning BT + Wi-Fi… tap Stop to end. Possible trackers are flagged ⚠.")
         refreshStatus()
+        uiHandler.postDelayed(refreshTick, 1500)   // keep the list live while scanning
     }
 
     private fun hasScanPerms(): Boolean {
@@ -716,8 +754,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     override fun onPause() {
         super.onPause()
         NfcReader.disableForeground(this)
+        uiHandler.removeCallbacks(refreshTick)
+        val wasScanning = scanner.isScanning()
         scanner.stopBle(); scanner.stopWifi()
         store.saveDevices(scanner.snapshot())
+        // If a scan was running when we left (rotation, Export, a prompt), still record it
+        // so it lands in History instead of vanishing.
+        if (wasScanning) store.appendScanSession(seenThisScan.size, newThisSession)
         scanBtn.text = "Scan BT + Wi-Fi"
     }
 
@@ -767,8 +810,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
     }
 
+    /** Transient feedback as a bottom pop-up, right where the user is looking, instead of
+     *  a log box that's usually scrolled off-screen and keeps stale messages. */
     private fun log(msg: String) {
-        // Show only the latest message so the log can't push the Scan button / device list down.
-        logView.text = "[${fmt.format(Date())}] $msg"
+        val bar = com.google.android.material.snackbar.Snackbar.make(
+            findViewById(android.R.id.content), msg,
+            com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+        (bar.view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))?.maxLines = 4
+        bar.show()
     }
 }
