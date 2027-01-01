@@ -38,6 +38,7 @@ class MonitorService : Service() {
         const val ONGOING_ID = 1
         const val SUMMARY_ID = 2
         private const val STRONG_RSSI = -65          // physically very close
+        private const val FOLLOW_CLOSE_RSSI = -85    // close enough to be "traveling with you"
         private const val PERSIST_MS = 3 * 60_000L   // still around after a few minutes
         private const val ALERT_GROUP = "com.example.multitool.TRACKERS"
         const val ACTION_MARK_MINE = "com.example.multitool.MARK_MINE"
@@ -52,6 +53,7 @@ class MonitorService : Service() {
     private val promoted = HashSet<String>()     // ids we've already raised a single alert for
     private val seenAtThisRun = HashMap<String, Long>() // when each tracker first turned up THIS run
     private val follow = FollowDetector()
+    private var ownedBrands: Set<String> = emptySet()   // tracker brands the user owns (keyed by address, not brand)
     private var loc: Location? = null            // freshest location (from our own updates)
 
     // Save sightings roughly once a minute so "last seen" stays current while the watch
@@ -87,6 +89,7 @@ class MonitorService : Service() {
             it.seedKnown(store.loadDevices())
             it.seedIgnored(store.loadIgnored())
             it.seedNamed(store.loadNamed())
+            ownedBrands = store.loadOwnedBrands()
             it.setListener(object : DeviceScanner.Listener {
                 override fun onUpdate(device: SeenDevice) { onSeen(device) }
             })
@@ -216,11 +219,15 @@ class MonitorService : Service() {
             store.saveDevices(scanner.snapshot())
         }
 
-        // Anti-stalking: flag a tracker that keeps following you (new or seen before).
+        // Anti-stalking: flag a tracker that keeps following you (new or seen before). Keyed by a
+        // rotation-stable identity so an address change doesn't shake it off, and only counted
+        // while it's physically close ("traveling with you"), so a passing stranger's tag doesn't.
         val l = freshLoc()   // only a recent, decent-accuracy fix counts as a "place"
-        if (follow.observe(device.id, System.currentTimeMillis(), l?.latitude, l?.longitude)) {
+        val key = followKey(device)
+        val close = device.rssi >= FOLLOW_CLOSE_RSSI
+        if (follow.observe(key, System.currentTimeMillis(), l?.latitude, l?.longitude, close)) {
             runCatching { store.saveDevices(scanner.snapshot()) }   // fresh "last seen" before warning
-            alertFollow(device)
+            alertFollow(device, key)
         }
 
         // "Been around a while" must count from when this tracker turned up during THIS watch
@@ -230,6 +237,20 @@ class MonitorService : Service() {
         val strong = device.rssi >= STRONG_RSSI
         val persists = System.currentTimeMillis() - firstThisRun >= PERSIST_MS
         if ((strong || persists) && promoted.add(device.id)) alertOne(device)
+    }
+
+    /** A rotation-stable identity for follow-detection. An advertised name is stable, so prefer
+     *  it. Otherwise a recognised brand stays constant across address rotation, so key by brand —
+     *  except for a brand the user owns (keying that by brand would flag their own rotating tag),
+     *  which falls back to the address. Unknown, unbranded tags fall back to the address too. */
+    private fun followKey(device: SeenDevice): String {
+        val label = device.label
+        val isBrand = label in DeviceScanner.BRAND_LABELS
+        return when {
+            !isBrand && label.isNotBlank() && label != "(unknown)" -> "n:$label"   // stable advertised name
+            isBrand && label !in ownedBrands -> "b:$label"                          // brand survives rotation
+            else -> "a:${device.id}"                                                // fallback: address
+        }
     }
 
     /** The current location only if it's recent (<2 min) and reasonably accurate; else null,
@@ -246,6 +267,7 @@ class MonitorService : Service() {
     private fun reseedFromStore() {
         scanner.resetNamed(store.loadNamed())
         scanner.resetIgnored(store.loadIgnored())
+        ownedBrands = store.loadOwnedBrands()
         val nm = NotificationManagerCompat.from(this)
         val gone = unknownIds.filter { scanner.nameOf(it) != null || scanner.isIgnored(it) }
         gone.forEach { id ->
@@ -260,6 +282,15 @@ class MonitorService : Service() {
     private fun markMine(id: String) {
         scanner.setName(id, "My tracker")
         store.setName(id, "My tracker")
+        // If it's a recognised brand, remember the brand as owned so the follow-detector keys it
+        // by address (not brand) — otherwise your own tag of that brand, once it rotates its
+        // address, would start looking like a follower.
+        val brand = scanner.snapshot().firstOrNull { it.id == id }?.label
+        if (brand != null && brand in DeviceScanner.BRAND_LABELS) {
+            store.addOwnedBrand(brand); ownedBrands = store.loadOwnedBrands()
+            follow.forget("b:$brand")
+        }
+        follow.forget("a:$id")
         unknownIds.remove(id)
         promoted.remove(id)
         seenAtThisRun.remove(id)
@@ -303,11 +334,11 @@ class MonitorService : Service() {
         return PendingIntent.getService(this, ("mine" + id).hashCode(), i, flags)
     }
 
-    private fun alertFollow(device: SeenDevice) {
+    private fun alertFollow(device: SeenDevice, key: String) {
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker following you")
-            .setContentText("${device.label} · ${follow.reason(device.id)}. Tap to locate it.")
+            .setContentText("${device.label} · ${follow.reason(key)}. Tap to locate it.")
             .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

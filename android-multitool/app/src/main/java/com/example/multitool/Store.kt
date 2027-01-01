@@ -122,6 +122,20 @@ class Store(context: Context) {
         prefs.edit().putString("named", o.toString()).apply()
     }
 
+    // ---- Owned tracker brands ----
+    // When you mark a tag of a given brand as your own, we remember the brand so the
+    // follow-detector keys that brand by address (best effort) instead of by brand —
+    // otherwise your own rotating tag of that brand would look like a follower.
+    fun loadOwnedBrands(): Set<String> {
+        val arr = JSONArray(prefs.getString("ownedBrands", "[]"))
+        return (0 until arr.length()).map { arr.getString(it) }.toSet()
+    }
+
+    fun addOwnedBrand(brand: String) {
+        val set = loadOwnedBrands().toMutableSet()
+        if (set.add(brand)) prefs.edit().putString("ownedBrands", JSONArray(set.toList()).toString()).apply()
+    }
+
     // ---- Ignored devices (user-hidden from the scanner) ----
     fun loadIgnored(): Set<String> {
         val arr = JSONArray(prefs.getString("ignored", "[]"))
