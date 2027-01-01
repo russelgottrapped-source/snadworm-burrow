@@ -30,7 +30,9 @@ class FollowDetector {
 
     private class Track(var lastSeen: Long) {
         val close = ArrayList<Sighting>()   // close sightings only, in time order
-        var alertedPlaces = 0               // distinct places at the last warning (for re-arming)
+        var lastAlertMs = 0L                // last warning time (to rate-limit)
+        var lastPlaces = 0                  // places in the stretch at the last warning (for reason())
+        var lastSpanMin = 0L
     }
 
     private val tracks = HashMap<String, Track>()
@@ -39,14 +41,19 @@ class FollowDetector {
         private const val MIN_PLACES = 2            // close in 2+ genuinely separate places…
         private const val MIN_SPAN_MIN = 10L        // …over at least 10 minutes…
         private const val PLACE_APART_M = 300f      // "separate" = >= 300 m apart
-        private const val MAX_GAP_MS = 6 * 60_000L  // …with no >6-min gap in close sightings between
+        private const val MAX_GAP_MS = 6 * 60_000L  // a >6-min gap ends the current "with you" stretch
+        private const val WARN_COOLDOWN_MS = 10 * 60_000L // at most one warning per key per 10 min
         private const val FORGET_MS = 30 * 60_000L  // drop a track (and old sightings) after 30 min idle
     }
 
     /**
      * Record a sighting under a rotation-stable [key]. [close] = physically near you now
      * (caller decides from RSSI). [lat]/[lon] = current location or null.
-     * Returns true when this key newly qualifies as a likely follower (re-armed per new place).
+     * Returns true when this key qualifies as a likely follower (rate-limited to once / 10 min).
+     *
+     * We judge ONLY the latest unbroken stretch of close sightings (the current "with you" run),
+     * not the whole retained window — otherwise an old stray sighting of the same brand poisons
+     * the gap test and delays or drops a real follower's warning.
      */
     fun observe(key: String, now: Long, lat: Double?, lon: Double?, close: Boolean): Boolean {
         tracks.entries.removeAll { now - it.value.lastSeen > FORGET_MS }
@@ -57,32 +64,36 @@ class FollowDetector {
         if (close) t.close.add(Sighting(now, lat, lon))
         if (t.close.size < 2) return false
 
-        // Distinct places (>=300 m apart) where it was close.
+        // Latest unbroken stretch: walk back from the end while consecutive gaps stay <= MAX_GAP.
+        // A longer gap means the tag left and (maybe a different tag of the brand) returned — a new
+        // stretch. We only judge this current run, so stale sightings can't poison continuity.
+        var start = t.close.size - 1
+        while (start > 0 && t.close[start].time - t.close[start - 1].time <= MAX_GAP_MS) start--
+        val stretch = t.close.subList(start, t.close.size)
+
+        // Distinct places (>=300 m apart) within this stretch.
         val places = ArrayList<Pair<Double, Double>>()
-        for (s in t.close) {
+        for (s in stretch) {
             if (s.lat == null || s.lon == null) continue
             if (places.none { distanceM(it.first, it.second, s.lat, s.lon) < PLACE_APART_M })
                 places.add(s.lat to s.lon)
         }
         if (places.size < MIN_PLACES) return false
 
-        // Span and continuity: close sightings are time-ordered; the longest gap between
-        // consecutive ones must stay under MAX_GAP, or the tag wasn't *with* you the whole way.
-        val spanMin = (t.close.last().time - t.close.first().time) / 60_000L
+        val spanMin = (stretch.last().time - stretch.first().time) / 60_000L
         if (spanMin < MIN_SPAN_MIN) return false
-        var maxGap = 0L
-        for (i in 1 until t.close.size) maxGap = maxOf(maxGap, t.close[i].time - t.close[i - 1].time)
-        if (maxGap > MAX_GAP_MS) return false
 
-        // Qualifies. Warn once per new place reached, so a later follower isn't masked by an
-        // earlier warning on the same key.
-        return if (places.size > t.alertedPlaces) { t.alertedPlaces = places.size; true } else false
+        // Qualifies. Rate-limit so a long drive doesn't fire a warning a minute; a still-present
+        // follower re-warns every 10 min, which also surfaces a real follower that a slightly
+        // earlier warning (e.g. on your own tag) might otherwise have masked.
+        if (now - t.lastAlertMs < WARN_COOLDOWN_MS) return false
+        t.lastAlertMs = now; t.lastPlaces = places.size; t.lastSpanMin = spanMin
+        return true
     }
 
     fun reason(key: String): String {
         val t = tracks[key] ?: return "stayed close across several places"
-        val span = if (t.close.isEmpty()) 0 else (t.close.last().time - t.close.first().time) / 60_000L
-        return "stayed close the whole way across ${t.alertedPlaces} places over ${span}+ min"
+        return "stayed close the whole way across ${t.lastPlaces} places over ${t.lastSpanMin}+ min"
     }
 
     /** Drop a key's history entirely (e.g. the user marked that exact tag as their own). */
