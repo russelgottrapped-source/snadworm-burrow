@@ -16,6 +16,8 @@ import com.example.multitool.R
 import com.example.multitool.scan.Anchor
 import com.example.multitool.scan.DeviceScanner
 import com.example.multitool.scan.Estimate
+import com.example.multitool.scan.Heading
+import com.example.multitool.scan.Pointer
 import com.example.multitool.scan.PositionEstimator
 import com.example.multitool.scan.Reading
 import com.example.multitool.scan.SeenDevice
@@ -41,6 +43,10 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
     private lateinit var status: TextView
     private lateinit var detail: TextView
     private lateinit var take: MaterialButton
+    private lateinit var compass: CompassView
+    private lateinit var heading: HeadingSensor
+    private var frontHeading: Double? = null       // phone heading when facing the room's front
+    private var pointer: Pointer? = null
     private lateinit var undo: MaterialButton
 
     private val handler = Handler(Looper.getMainLooper())
@@ -89,6 +95,9 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
         detail = findViewById(R.id.finderDetail)
         take = findViewById(R.id.btnTake)
         undo = findViewById(R.id.btnUndo)
+        compass = findViewById(R.id.compass)
+        heading = HeadingSensor(this) { showArrow() }
+        compass.setOnClickListener { frontDialog() }
 
         val prefs = getSharedPreferences("finder", MODE_PRIVATE)
         roomW = prefs.getFloat("width", 60f).toDouble()
@@ -117,10 +126,13 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
     override fun onResume() {
         super.onResume()
         handler.post(ticker)
+        heading.start()
     }
 
     override fun onPause() {
         super.onPause()
+        heading.stop()
+        if (heading.relative) frontHeading = null
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(finishSampling)
         if (sampling) {          // an interrupted reading would be half-measured: drop it
@@ -228,10 +240,16 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
         take.text = if (sampling) "Hold still…" else "Take reading here"
 
         val e = estimate
+        val here = spot() ?: readings.lastOrNull()?.let { it.x to it.y }
+        pointer = if (e == null || here == null) null else Pointer.from(
+            here.first, here.second,
+            if (you == null && spot() != null) guess?.radius ?: 0.0 else 0.0, e
+        )
+        showArrow()
         when {
             blocked != null -> say(blocked, R.color.warn)
             sampling -> say("Measuring…", R.color.accent)
-            e != null -> say("Within about ${e.radius.roundToInt().coerceAtLeast(1)} m of the cross", R.color.accent)
+            pointer != null -> say(distanceText(pointer!!), R.color.accent)
             else -> say("${readings.size} of ${PositionEstimator.MIN_READINGS} readings", R.color.warn)
         }
         detail.text = when {
@@ -251,6 +269,47 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
             else "Walk toward the cross, tap your new spot and measure again."
             else -> "Close. Take a few more readings around the cross, then look."
         }
+    }
+
+    private fun distanceText(p: Pointer): String {
+        val far = p.farM.roundToInt().coerceAtLeast(1)
+        val near = p.nearM.roundToInt()
+        return if (near < 1) "Within about $far m" else "About $near to $far m away"
+    }
+
+    /** Runs on every heading change, so it only touches the arrow and its caption. */
+    private fun showArrow() {
+        val caption = findViewById<TextView>(R.id.compassText)
+        val p = pointer
+        val now = heading.degrees
+        val front = frontHeading
+        val angle = if (p?.bearing != null && now != null && front != null)
+            p.bearing - (now - front) else null
+        compass.point(angle, p?.spread ?: 0.0, stale = spot() == null)
+        val words = when {
+            !heading.available -> "No compass on this phone. Use the map."
+            front == null -> "Tap the circle to set up the arrow"
+            p == null -> "Arrow needs 3 readings"
+            p.bearing == null -> "You may be close, so there's no clear direction"
+            angle == null -> "Waiting for the compass"
+            spot() == null -> "From your last reading. Update your spot"
+            heading.needsCalibration -> "Compass unsure. Move the phone in a figure 8"
+            else -> Heading.words(angle)
+        }
+        if (caption.text.toString() != words) caption.text = words
+    }
+
+    private fun frontDialog() {
+        if (!heading.available) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Set up the arrow")
+            .setMessage("Face the front of the room, which is the top of the map. Point the top of the phone that way, then tap Set.")
+            .setPositiveButton("Set") { _, _ ->
+                frontHeading = heading.degrees
+                showArrow()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun heardRecently() =
@@ -363,6 +422,7 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
                 anchors.clear()
                 saveAnchors()
                 guess = null
+                frontHeading = null
                 recompute()
             }
             dialog.dismiss()
