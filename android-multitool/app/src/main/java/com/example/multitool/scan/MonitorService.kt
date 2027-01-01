@@ -249,16 +249,19 @@ class MonitorService : Service() {
         return PendingIntent.getActivity(this, 101, i, flags)
     }
 
-    /** A specific tracker's alert opens Locate for that tracker, so you can walk it down. */
+    /** A specific tracker's alert opens Locate for that tracker, so you can walk it down.
+     *  Built with a synthesized back stack so Back returns to the app (the Nearby list),
+     *  not the phone's home screen, even when the app was closed. */
     private fun openLocatePending(device: SeenDevice): PendingIntent {
         val i = Intent(this, com.example.multitool.ui.LocateActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(com.example.multitool.ui.LocateActivity.EXTRA_ID, device.id)
             .putExtra(com.example.multitool.ui.LocateActivity.EXTRA_LABEL, device.label)
             .putExtra(com.example.multitool.ui.LocateActivity.EXTRA_KIND, device.kind.name)
         var flags = PendingIntent.FLAG_UPDATE_CURRENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags = flags or PendingIntent.FLAG_IMMUTABLE
-        return PendingIntent.getActivity(this, ("loc" + device.id).hashCode(), i, flags)
+        return androidx.core.app.TaskStackBuilder.create(this)
+            .addNextIntentWithParentStack(i)
+            .getPendingIntent(("loc" + device.id).hashCode(), flags)!!
     }
 
     private fun minePending(id: String): PendingIntent {

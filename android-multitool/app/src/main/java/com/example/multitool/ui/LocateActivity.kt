@@ -126,7 +126,8 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
 
         meter.progress = (((smoothed + 100f) / 70f) * 100f).roundToInt().coerceIn(0, 100)
         sparkline.push(smoothed)
-        proximity.text = strengthLabel(smoothed)
+        say(strengthLabel(smoothed), R.color.accent)   // live signal — green
+        rssiText.text = "${signalBars(smoothed)} · just now"
         trend.text = if (first) "" else when {   // no trend until there's something to compare
             smoothed - prev > 1.5f -> "↑ warmer"
             prev - smoothed > 1.5f -> "↓ colder"
@@ -140,7 +141,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         val reason = whyCantSearch()
         if (reason != null) {
             scanner.stopBle()   // clear any stale scan so it restarts cleanly once fixed
-            proximity.text = reason
+            say(reason, R.color.warn)   // a precondition to fix, not a lost signal
             rssiText.text = ""
             trend.text = ""
             meter.progress = 0
@@ -151,22 +152,34 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         scanner.startBle(lowLatency = true)
         scanner.startWifi()
         if (!haveReading) {
-            // Wi-Fi scans get throttled by Android, so explain a long first wait.
             val waited = System.currentTimeMillis() - searchStartMs
-            proximity.text = if (targetKind == SeenDevice.Kind.WIFI && waited > 8_000)
-                "Waiting for Android to allow a Wi-Fi scan…" else "Searching…"
+            when {
+                // Give up for real after ~20s of no reading at all (BLE; Wi-Fi may legitimately
+                // take longer waiting for a scan slot).
+                targetKind != SeenDevice.Kind.WIFI && waited > 20_000 ->
+                    say("Not found nearby — it may be out of range or off", R.color.danger)
+                targetKind == SeenDevice.Kind.WIFI && waited > 8_000 ->
+                    say("Waiting for Android to allow a Wi-Fi scan…", R.color.warn)
+                else -> say("Searching…", R.color.warn)
+            }
             rssiText.text = ""
             return
         }
         val age = (System.currentTimeMillis() - lastUpdateMs) / 1000
         if (System.currentTimeMillis() - lastUpdateMs > staleMs) {
-            proximity.text = "Signal lost"
+            say("Signal lost", R.color.danger)   // had it, lost it — red
             trend.text = ""
             meter.progress = 0
             rssiText.text = "last seen ${age}s ago"
         } else {
-            rssiText.text = "${smoothed.roundToInt()} dBm · ${age}s ago"
+            rssiText.text = "${signalBars(smoothed)} · ${age}s ago"
         }
+    }
+
+    /** Set the big proximity line with a colour that matches its meaning. */
+    private fun say(text: String, colorRes: Int) {
+        proximity.text = text
+        proximity.setTextColor(androidx.core.content.ContextCompat.getColor(this, colorRes))
     }
 
     private fun strengthLabel(rssi: Float): String = when {
@@ -174,6 +187,14 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         rssi >= -70 -> "Strong"
         rssi >= -85 -> "Medium"
         else -> "Faint"
+    }
+
+    /** Plain signal bars instead of raw dBm, to match the device list. */
+    private fun signalBars(rssi: Float): String = when {
+        rssi >= -55 -> "●●●● strong"
+        rssi >= -70 -> "●●●○ good"
+        rssi >= -85 -> "●●○○ weak"
+        else -> "●○○○ far"
     }
 
     private fun whyCantSearch(): String? {

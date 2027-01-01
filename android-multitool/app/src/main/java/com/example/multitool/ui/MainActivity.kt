@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private val seenThisScan = HashSet<String>() // ids seen during the current scan (for history)
     private var showAllDevices = false
     private var pendingWrite: android.nfc.NdefMessage? = null
+    private var resumeScanOnReturn = false      // re-start the scan when we come back to the app
 
     // Re-draw the device list a couple of times a second while scanning, so "last seen"
     // and signal update live instead of freezing until the next new device.
@@ -149,7 +150,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         refreshStatus()
         renderDevices()
         renderWallet()
-        requestPerms()
+        // Don't demand Location the instant the app opens — ask when Scan is first tapped,
+        // with a reason (see requestScanPerms).
         openNearbyIfRequested(intent)
     }
 
@@ -198,8 +200,15 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private data class DevRow(
         val title: String, val sub: String, val isNew: Boolean,
         val ids: List<String>, val rssi: Int, val kind: SeenDevice.Kind,
-        val lastSeen: Long, val isTracker: Boolean = false
+        val lastSeen: Long, val isTracker: Boolean = false, val stale: Boolean = false
     )
+
+    /** Signal strength in words, or "not seen now" once a device hasn't reported for ~10s
+     *  (so a device you just switched off stops claiming to be "strong"). */
+    private fun signalCell(rssi: Int, lastSeen: Long): String =
+        if (System.currentTimeMillis() - lastSeen > 10_000) "not seen now" else signalWords(rssi)
+
+    private fun isStale(lastSeen: Long) = System.currentTimeMillis() - lastSeen > 10_000
 
     private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
         val rows = ArrayList<DevRow>()
@@ -214,9 +223,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val tag = com.example.multitool.scan.Vendors.describe(d.id) ?: "…${d.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$tag · ${signalWords(d.rssi)} · ${ago(d.lastSeen)}",
+                "$tag · ${signalCell(d.rssi, d.lastSeen)} · ${ago(d.lastSeen)}",
                 mine == null && newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE,
-                d.lastSeen, tracker
+                d.lastSeen, tracker, isStale(d.lastSeen)
             )
         }
         val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }
@@ -231,9 +240,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 val title = if (mine != null) "★ $mine" else "Wi-Fi · $ssid"
                 rows += DevRow(
                     title,
-                    "$vendor${signalWords(strongest.rssi)}$extra · ${ago(strongest.lastSeen)}",
+                    "$vendor${signalCell(strongest.rssi, strongest.lastSeen)}$extra · ${ago(strongest.lastSeen)}",
                     mine == null && aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
-                    SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen }
+                    SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen }, stale = isStale(aps.maxOf { it.lastSeen })
                 )
             }
         // Hidden networks: one row each (different BSSIDs are different APs).
@@ -243,8 +252,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val title = if (mine != null) "★ $mine" else "Wi-Fi · (hidden) …${ap.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$vendor${signalWords(ap.rssi)} · ${ago(ap.lastSeen)}",
-                mine == null && newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI, ap.lastSeen
+                "$vendor${signalCell(ap.rssi, ap.lastSeen)} · ${ago(ap.lastSeen)}",
+                mine == null && newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI,
+                ap.lastSeen, stale = isStale(ap.lastSeen)
             )
         }
         // Trackers first (they're the reason to look), then new, then most-recently-seen,
@@ -274,7 +284,12 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val mark = if (r.isTracker) "⚠ " else ""
             val tail = if (r.isNew && !r.isTracker) "  · new" else ""
             text = "$mark${r.title}$tail\n${r.sub}"
-            if (r.isTracker) setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+            val color = when {
+                r.isTracker -> R.color.danger            // a possible tracker — always stands out
+                r.stale -> R.color.text_secondary        // gone/old — dimmed
+                else -> R.color.text_primary
+            }
+            setTextColor(ContextCompat.getColor(this@MainActivity, color))
         }
         row.addView(info)
         row.addView(compactButton("Locate") { startLocate(r) })
@@ -331,9 +346,15 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun manageIgnored() {
         val ids = store.loadIgnored().toList()
         if (ids.isEmpty()) return
-        val labels = ids.map { id -> scanner.nameOf(id) ?: id }.toTypedArray()
+        // Show a name or vendor, not a raw address, so you can tell what you ignored.
+        val labels = ids.map { id ->
+            scanner.nameOf(id)
+                ?: com.example.multitool.scan.Vendors.describe(id)?.let { "$it · …${id.takeLast(8)}" }
+                ?: "…${id.takeLast(8)}"
+        }.toTypedArray()
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Ignored devices — tap to restore")
+            .setMessage("Ignoring a device also silences its tracker alerts. Restore it to be warned again.")
             .setItems(labels) { _, which ->
                 val id = ids[which]
                 scanner.unignore(id); store.removeIgnored(id)
@@ -481,7 +502,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             !canNotify ->
                 "Background watch started, but alerts are off (notifications denied)."
             else ->
-                "Background watch started — you'll get a notification for unknown devices/trackers."
+                "Background watch started — you'll get a notification if a tracker is following you."
         }
         log(msg)
         updateMonitorBtn()
@@ -492,9 +513,41 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
-            1 -> refreshStatus()   // scan permissions answered
+            1 -> {   // scan permissions answered
+                refreshStatus()
+                if (hasScanPerms()) toggleScan()          // granted → go straight into scanning
+                else permissionDeniedDialog()             // denied → offer Settings, not a dead end
+            }
             2 -> startWatch()      // notification answered (granted or not) — startWatch tailors the message
         }
+    }
+
+    /** Explain why Nearby needs the permissions, then ask. Called on the first Scan tap. */
+    private fun requestScanPerms() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Allow scanning for nearby devices")
+            .setMessage("To list the Bluetooth and Wi-Fi devices around you, Android needs the " +
+                "nearby-devices and Location permissions. The app uses them only to scan — it " +
+                "doesn't track where you are or share your location.")
+            .setPositiveButton("Continue") { _, _ -> requestPerms() }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    /** If the user refused, don't just say "not granted" — offer to open app settings. */
+    private fun permissionDeniedDialog() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Permission needed to scan")
+            .setMessage("Nearby scanning stays off until you allow the nearby-devices and Location " +
+                "permissions. You can turn them on in Settings.")
+            .setPositiveButton("Open settings") { _, _ ->
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null)))
+                }
+            }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     private fun updateMonitorBtn() {
@@ -696,16 +749,23 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             renderDevices()
             return
         }
-        // Report anything that will stop the scan from returning results, rather
-        // than silently claiming to scan.
+        // First time (or after a refusal): explain and ask, instead of a bare error.
+        if (!hasScanPerms()) { requestScanPerms(); return }
+        // Report anything else that would stop the scan from returning results.
         val blocked = mutableListOf<String>()
-        if (!hasScanPerms()) blocked += "nearby-devices/location permission (not granted)"
         if (!btEnabled()) blocked += "Bluetooth is off (needed to find BT devices)"
         if (!locationOn()) blocked += "Location is off (Android needs it to list Wi-Fi/BT)"
         if (blocked.isNotEmpty()) {
             log("Can't scan yet:\n  - " + blocked.joinToString("\n  - "))
             return
         }
+        startScanning(announce = true)
+    }
+
+    private fun canScanNow() = hasScanPerms() && btEnabled() && locationOn()
+
+    /** Begin a fresh scan. Used by the Scan button and by auto-resume when returning to the app. */
+    private fun startScanning(announce: Boolean) {
         newThisSession = 0
         newIds.clear()
         seenThisScan.clear()
@@ -713,8 +773,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         scanner.startBle()
         scanner.startWifi()
         scanBtn.text = "Stop scan"
-        log("Scanning BT + Wi-Fi… tap Stop to end. Possible trackers are flagged ⚠.")
+        if (announce) log("Scanning BT + Wi-Fi… tap Stop to end. Possible trackers are flagged ⚠.")
         refreshStatus()
+        uiHandler.removeCallbacks(refreshTick)
         uiHandler.postDelayed(refreshTick, 1500)   // keep the list live while scanning
     }
 
@@ -754,13 +815,21 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     override fun onPause() {
         super.onPause()
         NfcReader.disableForeground(this)
-        uiHandler.removeCallbacks(refreshTick)
-        val wasScanning = scanner.isScanning()
-        scanner.stopBle(); scanner.stopWifi()
+        uiHandler.removeCallbacks(refreshTick)   // stop redrawing while not visible…
+        // …but DON'T stop the scan here. A permission prompt or a settings screen only
+        // pauses us; killing the scan on every pause is what made scans "die silently".
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Now we're actually leaving the app. Stop the scan, save it to History, and
+        // remember to resume it when the user comes back.
+        resumeScanOnReturn = scanner.isScanning()
+        if (scanner.isScanning()) {
+            scanner.stopBle(); scanner.stopWifi()
+            store.appendScanSession(seenThisScan.size, newThisSession)
+        }
         store.saveDevices(scanner.snapshot())
-        // If a scan was running when we left (rotation, Export, a prompt), still record it
-        // so it lands in History instead of vanishing.
-        if (wasScanning) store.appendScanSession(seenThisScan.size, newThisSession)
         scanBtn.text = "Scan BT + Wi-Fi"
     }
 
@@ -776,6 +845,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         super.onResume()
         NfcReader.enableForeground(this)
         reseedKnown()
+        // Pick the scan back up if we stopped it only because the user stepped away.
+        if (resumeScanOnReturn) {
+            resumeScanOnReturn = false
+            if (canScanNow()) startScanning(announce = false)
+            else log("Scan stopped — turn Bluetooth and Location back on to resume.")
+        } else if (scanner.isScanning()) {
+            uiHandler.postDelayed(refreshTick, 1500)
+        }
         refreshStatus()
         renderDevices()
         renderWallet()
