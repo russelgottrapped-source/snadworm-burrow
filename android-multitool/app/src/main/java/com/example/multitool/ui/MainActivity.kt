@@ -84,7 +84,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 if (i?.action == android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED &&
                     i.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1) ==
                     android.bluetooth.BluetoothAdapter.STATE_ON && scanner.isScanning()) {
-                    scanner.stopBle(); scanner.startBle()
+                    scanner.stopBle(); scanner.startBle(lowLatency = true)
                     lastRearmMs = System.currentTimeMillis()
                     lastSeenAnyMs = System.currentTimeMillis()
                 }
@@ -105,7 +105,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         val now = System.currentTimeMillis()
         if (now - lastSeenAnyMs > 20_000 && now - lastRearmMs > 30_000 && btEnabled()) {
             lastRearmMs = now
-            scanner.stopBle(); scanner.startBle()
+            scanner.stopBle(); scanner.startBle(lowLatency = true)
             scanner.pokeWifi()
         }
     }
@@ -299,6 +299,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         snap.filter { it.kind == SeenDevice.Kind.BLE }.forEach { d ->
             val mine = scanner.nameOf(d.id)
             val tracker = mine == null && d.label in DeviceScanner.BRAND_LABELS
+            // Trackers rotate their BLE address every few minutes; an address we haven't heard
+            // from in 3 min is almost certainly a rotated-away ghost. Hide it so stale addresses
+            // don't fill the list and push real devices behind "Show all". (Still kept in storage.)
+            if (tracker && System.currentTimeMillis() - d.lastSeen > 180_000L) return@forEach
             val title = when {
                 mine != null -> "★ $mine"
                 tracker -> d.label           // e.g. "Apple Find My" — already meaningful
@@ -344,11 +348,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
         // Trackers first (the reason to look), then new, then present-now above gone. Within a
         // group, order by a STABLE key (id) rather than live signal/last-seen, so rows don't keep
-        // swapping places every second while scanning (which made it easy to tap the wrong one).
+        // swapping places while scanning (which made it easy to tap the wrong one). Trackers
+        // ignore the stale key entirely: a tag that advertises slowly shouldn't sink down the
+        // list for a few seconds and bob back up — keep it in one place by id.
         return rows.sortedWith(
             compareByDescending<DevRow> { it.isTracker }
                 .thenByDescending { it.isNew }
-                .thenByDescending { !it.stale }
+                .thenByDescending { it.isTracker || !it.stale }
                 .thenBy { it.ids.firstOrNull() ?: "" }
         )
     }
@@ -899,7 +905,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         lastRearmMs = System.currentTimeMillis()
         uiHandler.removeCallbacks(ageTick)   // the scan ticker ages the list now
         reseedKnown()   // don't re-flag devices the background watch already logged
-        scanner.startBle()
+        // Low-latency while the list is open so slow-advertising trackers (Tile, SmartTag) are
+        // heard every couple of seconds instead of dropping out for 40s+. The list is only open
+        // briefly, so the extra battery is fine; the background watch stays low-power.
+        scanner.startBle(lowLatency = true)
         scanner.startWifi()
         registerBtStateReceiver()
         scanBtn.text = "Stop scan"
