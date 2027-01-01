@@ -76,6 +76,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 strokeWidth = dp(if (active) 2 else 1)
             }
         }
+        // Bring the opened panel to the top of the view so its content (e.g. the device
+        // list) is right there, instead of buried below the tile grid.
+        if (opening) {
+            val panel = findViewById<View>(panelId)
+            val scroll = findViewById<android.widget.ScrollView>(R.id.scroll)
+            scroll.post { scroll.smoothScrollTo(0, panel.top) }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

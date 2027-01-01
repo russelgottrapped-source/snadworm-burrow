@@ -38,6 +38,7 @@
     </LinearLayout>
 
     <ScrollView
+        android:id="@+id/scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -249,7 +250,7 @@
                         android:paddingBottom="12dp"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="@color/text_secondary"
-                        android:text="Tap a card or tag to the back of the phone to read its UID, type, size and lock state and save it to your library. Reading is view-only; use Write a tag below to write your own blank or rewritable tags." />
+                        android:text="Tap a card or tag to the back of the phone to read and save it. Use Write a tag for your own blank or rewritable tags." />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnNfc"
@@ -303,7 +304,7 @@
                         android:paddingBottom="12dp"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="@color/text_secondary"
-                        android:text="Passively lists Bluetooth + Wi-Fi beacons around you and flags ones you haven't seen before. Needs Bluetooth and Location on. The background watch also warns you if an unknown device keeps following you across time and places — pair it with Android's built-in Unknown tracker alerts for AirTag/SmartTag." />
+                        android:text="Lists the Bluetooth + Wi-Fi devices around you and flags possible trackers. The background watch keeps looking even with the screen off and warns you if a tracker follows you. Needs Bluetooth and Location on." />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnScan"
