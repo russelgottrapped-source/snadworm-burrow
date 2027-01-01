@@ -12,10 +12,11 @@ data class Reading(val x: Double, val y: Double, val rssi: Double)
  * Where a transmitter probably is, given signal readings from several known spots.
  * [x]/[y] is the single most likely point; [radius] is how far around it you have to
  * look to cover 80% of the probability. [heat] is cols*rows, scaled 0..1 to the peak.
+ * [power] is how strong the transmitter should sound from 1 m away.
  */
 class Estimate(
     val x: Double, val y: Double, val radius: Double,
-    val cols: Int, val rows: Int, val heat: FloatArray
+    val cols: Int, val rows: Int, val heat: FloatArray, val power: Double = -59.0
 )
 
 /**
@@ -40,7 +41,8 @@ object PositionEstimator {
     const val MIN_READINGS = 3
 
     private const val EXPONENT = 3.0
-    private const val POWER_AT_1M = -59.0    // typical phone/tag level at 1 m
+    const val BLE_POWER_AT_1M = -59.0        // typical phone/tag level at 1 m
+    const val WIFI_POWER_AT_1M = -42.0       // access points are much louder
     private const val POWER_SD = 8.0         // ...which varies a lot by device
     private const val ANCHOR_POWER_SD = 3.0  // small: each anchor was measured up close
     private const val NOISE_SD = 6.0         // indoor scatter per spot
@@ -54,12 +56,13 @@ object PositionEstimator {
         anchors: List<Anchor>, heard: Map<String, Double>, width: Double, length: Double
     ): Estimate? = estimate(
         anchors.mapNotNull { a ->
-            heard[a.id]?.let { Reading(a.x, a.y, POWER_AT_1M + (it - a.near)) }
+            heard[a.id]?.let { Reading(a.x, a.y, BLE_POWER_AT_1M + (it - a.near)) }
         }, width, length, ANCHOR_POWER_SD
     )
 
     fun estimate(
-        readings: List<Reading>, width: Double, length: Double, powerSd: Double = POWER_SD
+        readings: List<Reading>, width: Double, length: Double,
+        powerSd: Double = POWER_SD, power: Double = BLE_POWER_AT_1M
     ): Estimate? {
         val spots = merge(readings)
         if (spots.size < MIN_READINGS || width <= 0 || length <= 0) return null
@@ -75,6 +78,7 @@ object PositionEstimator {
         // Weight of the shared (unknown power) error once it is integrated out.
         val shared = powerSd * powerSd / (noiseVar + n * powerSd * powerSd)
         val score = DoubleArray(cols * rows)
+        val sums = DoubleArray(cols * rows)
         var best = 0
         for (r in 0 until rows) for (c in 0 until cols) {
             val px = (c + 0.5) * cw
@@ -83,11 +87,12 @@ object PositionEstimator {
             var sumSq = 0.0
             for (s in spots) {
                 val d = max(hypot(px - s.x, py - s.y), 0.5)
-                val residual = s.rssi - (POWER_AT_1M - 10 * EXPONENT * log10(d))
+                val residual = s.rssi - (power - 10 * EXPONENT * log10(d))
                 sum += residual
                 sumSq += residual * residual
             }
             val i = r * cols + c
+            sums[i] = sum
             score[i] = -(sumSq - shared * sum * sum) / (2 * noiseVar)
             if (score[i] > score[best]) best = i
         }
@@ -96,7 +101,8 @@ object PositionEstimator {
         val heat = FloatArray(score.size) { exp(score[it] - peak).toFloat() }
         val bx = (best % cols + 0.5) * cw
         val by = (best / cols + 0.5) * ch
-        return Estimate(bx, by, radius80(heat, cols, rows, cw, ch, bx, by), cols, rows, heat)
+        return Estimate(bx, by, radius80(heat, cols, rows, cw, ch, bx, by), cols, rows, heat,
+            power + shared * sums[best])
     }
 
     /** Average readings taken on the same spot, so lingering there doesn't inflate certainty. */

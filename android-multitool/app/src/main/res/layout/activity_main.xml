@@ -313,6 +313,13 @@
                         android:text="Scan BT + Wi-Fi" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnRooms"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Room map" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnMonitor"
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"

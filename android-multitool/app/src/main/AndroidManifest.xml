@@ -58,13 +58,14 @@
                 android:value=".ui.MainActivity" />
         </activity>
 
-        <!-- Handles rotation itself: readings are only in memory and must survive it. -->
+        <!-- Handles rotation itself: a half-done corner walk must survive it. -->
         <activity
-            android:name=".ui.FinderActivity"
+            android:name=".ui.RoomActivity"
             android:exported="false"
-            android:label="Find on a room map"
+            android:label="Room map"
+            android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:parentActivityName=".ui.LocateActivity" />
+            android:parentActivityName=".ui.MainActivity" />
 
         <service
             android:name=".scan.MonitorService"

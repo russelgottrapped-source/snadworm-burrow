@@ -5,58 +5,68 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.example.multitool.R
-import com.example.multitool.scan.Anchor
 import com.example.multitool.scan.Estimate
-import com.example.multitool.scan.Reading
+import com.example.multitool.scan.KnownDevice
 import kotlin.math.min
 
-/** Top-down room map: tap to say where you're standing; shows readings and the likely area. */
+/**
+ * Top-down room map. Blue is you, red is the device you're after, and the arrow beside
+ * you points from one to the other. Tap to say where you're standing.
+ */
 class RoomMapView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
+    /** What to draw. [youRadius] is 0 when the user tapped their spot. */
+    class Scene(
+        val you: Pair<Double, Double>? = null, val youRadius: Double = 0.0,
+        /** Way the phone faces, clockwise from the map's top; null if unknown. */
+        val facing: Double? = null,
+        /** Way to the device, clockwise from the map's top; null if unclear. */
+        val arrow: Double? = null,
+        val target: Estimate? = null,
+        val known: List<KnownDevice> = emptyList(),
+        val measured: List<Pair<Double, Double>> = emptyList(),
+        val corner: Pair<Double, Double>? = null
+    )
+
     var onStand: ((Double, Double) -> Unit)? = null
 
-    private var roomW = 60.0
-    private var roomL = 120.0
-    private var readings: List<Reading> = emptyList()
-    private var estimate: Estimate? = null
+    private var scene = Scene()
+    private var roomW = 10.0
+    private var roomL = 10.0
     private var heat: Bitmap? = null
-    private var you: Pair<Double, Double>? = null
-    private var guess: Estimate? = null
-    private var anchors: List<Anchor> = emptyList()
-
     private val room = RectF()
+    private val arrowPath = Path()
     private var scale = 1f
     private val dp = resources.displayMetrics.density
-    private val accent = ContextCompat.getColor(context, R.color.accent)
 
-    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.outline)
-        style = Paint.Style.STROKE
-        strokeWidth = 2 * dp
+    private fun color(id: Int) = ContextCompat.getColor(context, id)
+    private fun paint(c: Int, width: Float? = null) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = c
+        if (width != null) { style = Paint.Style.STROKE; strokeWidth = width }
     }
-    private val grid = Paint(outline).apply { strokeWidth = dp / 2 }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val youPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.warn)
-    }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = accent
-        style = Paint.Style.STROKE
-        strokeWidth = 2 * dp
-    }
-    private val guessRing = Paint(ring).apply { color = youPaint.color; strokeWidth = dp }
+
+    private val outline = paint(color(R.color.outline), 2 * dp)
+    private val grid = paint(color(R.color.outline), dp / 2)
+    private val spot = paint(color(R.color.text_secondary), dp)
+    private val knownDot = paint(color(R.color.text_secondary))
+    private val youFill = paint(color(R.color.you))
+    private val youRing = paint(color(R.color.you), dp)
+    private val targetFill = paint(color(R.color.danger))
+    private val targetRing = paint(color(R.color.danger), 2 * dp)
+    private val cornerRing = paint(color(R.color.accent), 3 * dp)
+    private val white = paint(Color.WHITE, 2 * dp)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.LTGRAY
-        textSize = 12 * resources.displayMetrics.scaledDensity
+    private val text = paint(color(R.color.text_secondary)).apply {
+        textSize = resources.getDimension(R.dimen.map_label)
         textAlign = Paint.Align.CENTER
     }
 
@@ -67,94 +77,106 @@ class RoomMapView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** [you] is a spot the user tapped; [guess] is the phone's own estimate from the anchors. */
-    fun show(
-        you: Pair<Double, Double>?, guess: Estimate?, anchors: List<Anchor>,
-        readings: List<Reading>, estimate: Estimate?
-    ) {
-        this.you = you
-        this.guess = guess
-        this.anchors = anchors
-        this.readings = readings
-        if (estimate !== this.estimate) {
-            this.estimate = estimate
-            heat = estimate?.let(::heatBitmap)
-        }
+    fun show(next: Scene) {
+        if (next.target !== scene.target) heat = next.target?.let(::heatBitmap)
+        scene = next
         invalidate()
     }
 
     private fun heatBitmap(e: Estimate): Bitmap {
-        val rgb = accent and 0x00FFFFFF
-        val px = IntArray(e.heat.size) { ((e.heat[it] * 170).toInt() shl 24) or rgb }
+        val rgb = targetFill.color and 0x00FFFFFF
+        val px = IntArray(e.heat.size) { ((e.heat[it] * 130).toInt() shl 24) or rgb }
         return Bitmap.createBitmap(px, e.cols, e.rows, Bitmap.Config.ARGB_8888)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = layoutRoom()
 
     private fun layoutRoom() {
-        val top = 22 * dp              // room for the "Front" label
-        val pad = 8 * dp
+        val top = text.textSize + 10 * dp          // space for the "Front" label
+        val pad = 14 * dp                          // so corner markers aren't cut off
         val availW = width - 2 * pad
         val availH = height - top - pad
         if (availW <= 0 || availH <= 0) return
         scale = min(availW / roomW.toFloat(), availH / roomL.toFloat())
         val w = roomW.toFloat() * scale
-        val h = roomL.toFloat() * scale
-        room.set((width - w) / 2, top, (width + w) / 2, top + h)
+        room.set((width - w) / 2, top, (width + w) / 2, top + roomL.toFloat() * scale)
     }
 
     private fun sx(x: Double) = room.left + x.toFloat() * scale
     private fun sy(y: Double) = room.top + y.toFloat() * scale
 
+    private inline fun inRoom(canvas: Canvas, draw: () -> Unit) {
+        canvas.save()
+        canvas.clipRect(room)
+        draw()
+        canvas.restore()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val s = scene
         canvas.drawText("Front", room.centerX(), room.top - 6 * dp, text)
         heat?.let { canvas.drawBitmap(it, null, room, bitmapPaint) }
-        var m = 10.0
-        while (m < roomL) { canvas.drawLine(room.left, sy(m), room.right, sy(m), grid); m += 10.0 }
-        m = 10.0
-        while (m < roomW) { canvas.drawLine(sx(m), room.top, sx(m), room.bottom, grid); m += 10.0 }
+        val step = if (maxOf(roomW, roomL) > 30) 10.0 else 1.0
+        var m = step
+        while (m < roomL) { canvas.drawLine(room.left, sy(m), room.right, sy(m), grid); m += step }
+        m = step
+        while (m < roomW) { canvas.drawLine(sx(m), room.top, sx(m), room.bottom, grid); m += step }
         canvas.drawRect(room, outline)
-        for (r in readings) canvas.drawCircle(sx(r.x), sy(r.y), 4 * dp, dot)
-        estimate?.let {
-            canvas.save()
-            canvas.clipRect(room)
-            canvas.drawCircle(sx(it.x), sy(it.y), it.radius.toFloat() * scale, ring)
-            canvas.restore()
-            val a = 7 * dp
-            canvas.drawLine(sx(it.x) - a, sy(it.y), sx(it.x) + a, sy(it.y), ring)
-            canvas.drawLine(sx(it.x), sy(it.y) - a, sx(it.x), sy(it.y) + a, ring)
-        }
-        for (a in anchors) {
-            val s = 5 * dp
-            canvas.drawRect(sx(a.x) - s, sy(a.y) - s, sx(a.x) + s, sy(a.y) + s, guessRing)
-            val label = if (a.label.length > 14) a.label.take(13) + "…" else a.label
+
+        for ((x, y) in s.measured) canvas.drawCircle(sx(x), sy(y), 4 * dp, spot)
+        for (d in s.known) {
+            if (d.x == null || d.y == null) continue
+            val cx = sx(d.x)
+            val cy = sy(d.y)
+            if (!d.fixed) { canvas.drawCircle(cx, cy, 3 * dp, knownDot); continue }
+            canvas.drawRect(cx - 4 * dp, cy - 4 * dp, cx + 4 * dp, cy + 4 * dp, knownDot)
+            val label = if (d.label.length > 14) d.label.take(13) + "…" else d.label
             val half = text.measureText(label) / 2
-            val cx = sx(a.x).coerceIn(half, maxOf(half, width - half))
-            canvas.drawText(label, cx, sy(a.y) + s + 13 * dp, text)
+            canvas.drawText(label, cx.coerceIn(half, maxOf(half, width - half)), cy + 5 * dp + text.textSize, text)
         }
-        if (you == null) guess?.let {
-            canvas.save()
-            canvas.clipRect(room)
-            canvas.drawCircle(sx(it.x), sy(it.y), it.radius.toFloat() * scale, guessRing)
-            canvas.restore()
-            canvas.drawCircle(sx(it.x), sy(it.y), 5 * dp, youPaint)
+        s.corner?.let { (x, y) -> canvas.drawCircle(sx(x), sy(y), 11 * dp, cornerRing) }
+
+        s.target?.let {
+            inRoom(canvas) { canvas.drawCircle(sx(it.x), sy(it.y), it.radius.toFloat() * scale, targetRing) }
+            canvas.drawCircle(sx(it.x), sy(it.y), 8 * dp, targetFill)
         }
-        you?.let { canvas.drawCircle(sx(it.first), sy(it.second), 7 * dp, youPaint) }
+        s.you?.let { (x, y) ->
+            val cx = sx(x)
+            val cy = sy(y)
+            if (s.youRadius > 0) inRoom(canvas) { canvas.drawCircle(cx, cy, s.youRadius.toFloat() * scale, youRing) }
+            s.arrow?.let { drawArrow(canvas, cx, cy, it) }
+            canvas.drawCircle(cx, cy, 8 * dp, youFill)
+            s.facing?.let {
+                canvas.save()
+                canvas.rotate(it.toFloat(), cx, cy)
+                canvas.drawLine(cx, cy, cx, cy - 8 * dp, white)
+                canvas.restore()
+            }
+        }
+    }
+
+    private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, angle: Double) {
+        canvas.save()
+        canvas.rotate(angle.toFloat(), cx, cy)
+        arrowPath.rewind()
+        arrowPath.moveTo(cx, cy - 30 * dp)
+        arrowPath.lineTo(cx + 8 * dp, cy - 14 * dp)
+        arrowPath.lineTo(cx - 8 * dp, cy - 14 * dp)
+        arrowPath.close()
+        canvas.drawPath(arrowPath, youFill)
+        canvas.restore()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
-            MotionEvent.ACTION_UP -> performClick()
-            MotionEvent.ACTION_MOVE -> Unit
-            else -> return super.onTouchEvent(event)
-        }
         if (!isEnabled) return true
-        onStand?.invoke(
-            ((event.x - room.left) / scale).toDouble().coerceIn(0.0, roomW),
-            ((event.y - room.top) / scale).toDouble().coerceIn(0.0, roomL)
-        )
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            onStand?.invoke(
+                ((event.x - room.left) / scale).toDouble().coerceIn(0.0, roomW),
+                ((event.y - room.top) / scale).toDouble().coerceIn(0.0, roomL)
+            )
+            performClick()
+        }
         return true
     }
 

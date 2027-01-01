@@ -180,6 +180,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             log(HidTool.run("STRING hello\nENTER"))
         }
         findViewById<Button>(R.id.btnMonitor).setOnClickListener { toggleMonitor() }
+        findViewById<Button>(R.id.btnRooms).setOnClickListener {
+            navigatingInApp = true
+            startActivity(Intent(this, RoomActivity::class.java))
+        }
         findViewById<Button>(R.id.btnHistory).setOnClickListener { scanHistoryDialog() }
         findViewById<Button>(R.id.btnExport).setOnClickListener { exportCsv() }
 

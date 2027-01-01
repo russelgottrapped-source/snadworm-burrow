@@ -94,15 +94,10 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         meter = findViewById(R.id.meter)
         sparkline = findViewById(R.id.sparkline)
 
-        // Map finding needs streaming signal, so Bluetooth only: Android limits Wi-Fi scans.
-        findViewById<android.view.View>(R.id.btnMap).apply {
-            visibility = if (targetKind == SeenDevice.Kind.BLE) android.view.View.VISIBLE
-                         else android.view.View.GONE
-            setOnClickListener {
-                startActivity(android.content.Intent(this@LocateActivity, FinderActivity::class.java)
-                    .putExtra(EXTRA_ID, targetId)
-                    .putExtra(EXTRA_LABEL, label))
-            }
+        findViewById<android.view.View>(R.id.btnMap).setOnClickListener {
+            startActivity(android.content.Intent(this, RoomActivity::class.java)
+                .putExtra(EXTRA_ID, targetId)
+                .putExtra(EXTRA_KIND, targetKind.name))
         }
 
         scanner = DeviceScanner(this).also { it.setListener(this) }
