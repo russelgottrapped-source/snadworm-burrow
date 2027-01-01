@@ -17,9 +17,12 @@ package com.example.multitool.scan
  *  - It must appear CLOSE in 2+ places >=300 m apart over >=10 min.
  * If location is unavailable we never alert — better silent than wrong.
  *
- * Honest limit (surfaced in the UI): a tracker of a brand you *do* own is keyed by
- * address (so your own tag isn't flagged), which a rotating one can still slip past.
- * Keep Android's built-in "Unknown tracker alerts" on alongside this.
+ * We never mute a brand you own: a stalker's tag of a brand you also own must still be
+ * caught, so owning a tag only softens the alert wording ("this may be your own"), it
+ * never silences it — a missed follower is worse than an occasional false alarm on your
+ * own tag. Honest limit (surfaced in the UI): we can't tell your tag from a stranger's of
+ * the same brand once addresses rotate, so keep Android's built-in "Unknown tracker
+ * alerts" on alongside this.
  */
 class FollowDetector {
 

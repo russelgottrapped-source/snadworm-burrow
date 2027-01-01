@@ -434,9 +434,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim()
                 r.ids.forEach { scanner.setName(it, name); store.setName(it, name) }
-                // Naming a recognised tracker as your own marks its brand owned, so the watch's
-                // follow-detector won't flag your own tag once it rotates its address. (For a
-                // tracker row the title is the brand label, e.g. "Tile".)
+                // Naming a recognised tracker as your own records its brand so a later "following
+                // you" warning for that brand is softened ("may be your own") — it is NOT silenced,
+                // so a stranger's tag of the same brand is still caught. (For a tracker row the
+                // title is the brand label, e.g. "Tile".)
                 if (name.isNotBlank() && r.isTracker && r.title in DeviceScanner.BRAND_LABELS)
                     store.addOwnedBrand(r.title)
                 nudgeWatch()

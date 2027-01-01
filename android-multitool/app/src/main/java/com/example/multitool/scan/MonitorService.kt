@@ -53,7 +53,7 @@ class MonitorService : Service() {
     private val promoted = HashSet<String>()     // ids we've already raised a single alert for
     private val seenAtThisRun = HashMap<String, Long>() // when each tracker first turned up THIS run
     private val follow = FollowDetector()
-    private var ownedBrands: Set<String> = emptySet()   // tracker brands the user owns (keyed by address, not brand)
+    private var ownedBrands: Set<String> = emptySet()   // brands the user owns — softens follow wording, never mutes
     private var loc: Location? = null            // freshest location (from our own updates)
 
     // Save sightings roughly once a minute so "last seen" stays current while the watch
@@ -240,15 +240,19 @@ class MonitorService : Service() {
     }
 
     /** A rotation-stable identity for follow-detection. An advertised name is stable, so prefer
-     *  it. Otherwise a recognised brand stays constant across address rotation, so key by brand —
-     *  except for a brand the user owns (keying that by brand would flag their own rotating tag),
-     *  which falls back to the address. Unknown, unbranded tags fall back to the address too. */
+     *  it. Otherwise key by the recognised brand, which stays constant across address rotation.
+     *  Unknown, unbranded tags fall back to the address.
+     *
+     *  Deliberately we do NOT mute a brand just because the user owns one tag of it: a stalker's
+     *  Tile must still be caught even if you own a Tile. A brand you own only softens the alert
+     *  WORDING (it might be your own tag) — never silences it. Missing a real follower is worse
+     *  than an occasional false alarm on your own tracker. */
     private fun followKey(device: SeenDevice): String {
         val label = device.label
         val isBrand = label in DeviceScanner.BRAND_LABELS
         return when {
             !isBrand && label.isNotBlank() && label != "(unknown)" -> "n:$label"   // stable advertised name
-            isBrand && label !in ownedBrands -> "b:$label"                          // brand survives rotation
+            isBrand -> "b:$label"                                                   // brand survives rotation
             else -> "a:${device.id}"                                                // fallback: address
         }
     }
@@ -287,8 +291,10 @@ class MonitorService : Service() {
         // address, would start looking like a follower.
         val brand = scanner.snapshot().firstOrNull { it.id == id }?.label
         if (brand != null && brand in DeviceScanner.BRAND_LABELS) {
+            // Record the brand only to SOFTEN future wording — do NOT forget the brand's follow
+            // track, or marking your own tag mine would also reset a stalker's accumulated places
+            // for that brand.
             store.addOwnedBrand(brand); ownedBrands = store.loadOwnedBrands()
-            follow.forget("b:$brand")
         }
         follow.forget("a:$id")
         unknownIds.remove(id)
@@ -335,10 +341,15 @@ class MonitorService : Service() {
     }
 
     private fun alertFollow(device: SeenDevice, key: String) {
+        // If this is a brand the user owns, it might be their own tag — say so, but still warn,
+        // because we can't tell their tag from a stranger's of the same brand once addresses rotate.
+        val ownBrandHint =
+            if (device.label in DeviceScanner.BRAND_LABELS && device.label in ownedBrands)
+                " (this may be your own ${device.label} — tap to check)" else ""
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker following you")
-            .setContentText("${device.label} · ${follow.reason(key)}. Tap to locate it.")
+            .setContentText("${device.label} · ${follow.reason(key)}.$ownBrandHint Tap to locate it.")
             .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
