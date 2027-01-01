@@ -46,6 +46,11 @@ class DeviceScanner(private val context: Context) {
     fun setName(id: String, name: String) { if (name.isBlank()) named.remove(id) else named[id] = name }
     fun nameOf(id: String): String? = named[id]
 
+    /** Replace the whole allowlist / ignore-set from storage — so a running watch can pick up
+     *  a Name/Forget/Ignore/Restore the user just made, including removals. */
+    fun resetNamed(m: Map<String, String>) { named.clear(); named.putAll(m) }
+    fun resetIgnored(ids: Set<String>) { ignored.clear(); ignored.addAll(ids) }
+
     fun setListener(l: Listener) { listener = l }
 
     private fun meaningful(label: String) =
