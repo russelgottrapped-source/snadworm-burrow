@@ -156,10 +156,13 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
             when {
                 // Give up for real after ~20s of no reading at all (BLE; Wi-Fi may legitimately
                 // take longer waiting for a scan slot).
-                targetKind != SeenDevice.Kind.WIFI && waited > 20_000 ->
-                    say("Not found nearby — it may be out of range or off", R.color.danger)
+                targetKind != SeenDevice.Kind.WIFI && waited > 20_000 -> {
+                    say("Not found nearby", R.color.danger)
+                    rssiText.text = "out of range or switched off"
+                    return
+                }
                 targetKind == SeenDevice.Kind.WIFI && waited > 8_000 ->
-                    say("Waiting for Android to allow a Wi-Fi scan…", R.color.warn)
+                    say("Waiting for a Wi-Fi scan…", R.color.warn)
                 else -> say("Searching…", R.color.warn)
             }
             rssiText.text = ""

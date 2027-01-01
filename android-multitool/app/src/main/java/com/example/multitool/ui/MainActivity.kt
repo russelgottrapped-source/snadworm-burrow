@@ -41,9 +41,13 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     // Re-draw the device list a couple of times a second while scanning, so "last seen"
     // and signal update live instead of freezing until the next new device.
     private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var tickCount = 0
     private val refreshTick = object : Runnable {
         override fun run() {
             if (scanner.isScanning()) {
+                // Re-scan Wi-Fi roughly every 30s (Android throttles it) so networks keep a
+                // fresh "last seen" instead of all going stale after the one startup scan.
+                if (++tickCount % 20 == 0) scanner.pokeWifi()
                 renderDevices(); refreshStatus()
                 uiHandler.postDelayed(this, 1500)
             }
@@ -203,12 +207,18 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         val lastSeen: Long, val isTracker: Boolean = false, val stale: Boolean = false
     )
 
-    /** Signal strength in words, or "not seen now" once a device hasn't reported for ~10s
-     *  (so a device you just switched off stops claiming to be "strong"). */
-    private fun signalCell(rssi: Int, lastSeen: Long): String =
-        if (System.currentTimeMillis() - lastSeen > 10_000) "not seen now" else signalWords(rssi)
+    // BLE streams continuously, so 10s gone = gone. Wi-Fi is re-scanned only ~every 30s
+    // (Android throttles it), so give it ~45s before calling a network gone.
+    private fun staleMs(kind: SeenDevice.Kind) =
+        if (kind == SeenDevice.Kind.WIFI) 45_000L else 10_000L
 
-    private fun isStale(lastSeen: Long) = System.currentTimeMillis() - lastSeen > 10_000
+    /** Signal strength in words, or "not seen now" once a device hasn't reported for a while
+     *  (so a device you just switched off stops claiming to be "strong"). */
+    private fun signalCell(rssi: Int, lastSeen: Long, kind: SeenDevice.Kind): String =
+        if (isStale(lastSeen, kind)) "not seen now" else signalWords(rssi)
+
+    private fun isStale(lastSeen: Long, kind: SeenDevice.Kind) =
+        System.currentTimeMillis() - lastSeen > staleMs(kind)
 
     private fun buildDeviceRows(snap: List<SeenDevice>): List<DevRow> {
         val rows = ArrayList<DevRow>()
@@ -223,9 +233,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val tag = com.example.multitool.scan.Vendors.describe(d.id) ?: "…${d.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$tag · ${signalCell(d.rssi, d.lastSeen)} · ${ago(d.lastSeen)}",
+                "$tag · ${signalCell(d.rssi, d.lastSeen, SeenDevice.Kind.BLE)} · ${ago(d.lastSeen)}",
                 mine == null && newIds.contains(d.id), listOf(d.id), d.rssi, SeenDevice.Kind.BLE,
-                d.lastSeen, tracker, isStale(d.lastSeen)
+                d.lastSeen, tracker, isStale(d.lastSeen, SeenDevice.Kind.BLE)
             )
         }
         val wifi = snap.filter { it.kind == SeenDevice.Kind.WIFI }
@@ -240,9 +250,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 val title = if (mine != null) "★ $mine" else "Wi-Fi · $ssid"
                 rows += DevRow(
                     title,
-                    "$vendor${signalCell(strongest.rssi, strongest.lastSeen)}$extra · ${ago(strongest.lastSeen)}",
+                    "$vendor${signalCell(strongest.rssi, strongest.lastSeen, SeenDevice.Kind.WIFI)}$extra · ${ago(strongest.lastSeen)}",
                     mine == null && aps.any { newIds.contains(it.id) }, aps.map { it.id }, strongest.rssi,
-                    SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen }, stale = isStale(aps.maxOf { it.lastSeen })
+                    SeenDevice.Kind.WIFI, aps.maxOf { it.lastSeen },
+                    stale = isStale(aps.maxOf { it.lastSeen }, SeenDevice.Kind.WIFI)
                 )
             }
         // Hidden networks: one row each (different BSSIDs are different APs).
@@ -252,9 +263,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             val title = if (mine != null) "★ $mine" else "Wi-Fi · (hidden) …${ap.id.takeLast(8)}"
             rows += DevRow(
                 title,
-                "$vendor${signalCell(ap.rssi, ap.lastSeen)} · ${ago(ap.lastSeen)}",
+                "$vendor${signalCell(ap.rssi, ap.lastSeen, SeenDevice.Kind.WIFI)} · ${ago(ap.lastSeen)}",
                 mine == null && newIds.contains(ap.id), listOf(ap.id), ap.rssi, SeenDevice.Kind.WIFI,
-                ap.lastSeen, stale = isStale(ap.lastSeen)
+                ap.lastSeen, stale = isStale(ap.lastSeen, SeenDevice.Kind.WIFI)
             )
         }
         // Trackers first (they're the reason to look), then new, then most-recently-seen,
@@ -353,8 +364,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 ?: "…${id.takeLast(8)}"
         }.toTypedArray()
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Ignored devices — tap to restore")
-            .setMessage("Ignoring a device also silences its tracker alerts. Restore it to be warned again.")
+            // Note: a list dialog can't also show a message, so the "silences alerts" note
+            // lives on the Snackbar shown when you ignore a device (see ignoreDevices).
+            .setTitle("Ignored — tap to restore")
             .setItems(labels) { _, which ->
                 val id = ids[which]
                 scanner.unignore(id); store.removeIgnored(id)
@@ -381,7 +393,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         renderDevices(); refreshStatus()
         com.google.android.material.snackbar.Snackbar.make(
             findViewById(android.R.id.content),
-            "Ignored ${r.title}",
+            "Ignored ${r.title} — its tracker alerts are now silenced",
             com.google.android.material.snackbar.Snackbar.LENGTH_LONG
         ).setAction("Undo") {
             r.ids.forEach { scanner.unignore(it); store.removeIgnored(it) }
@@ -502,7 +514,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             !canNotify ->
                 "Background watch started, but alerts are off (notifications denied)."
             else ->
-                "Background watch started — you'll get a notification if a tracker is following you."
+                "Background watch started — you'll be warned if a tracker follows you or keeps showing up close."
         }
         log(msg)
         updateMonitorBtn()
@@ -527,8 +539,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Allow scanning for nearby devices")
             .setMessage("To list the Bluetooth and Wi-Fi devices around you, Android needs the " +
-                "nearby-devices and Location permissions. The app uses them only to scan — it " +
-                "doesn't track where you are or share your location.")
+                "nearby-devices and Location permissions. If you turn on the background watch, it " +
+                "also compares your location between places to spot a tracker following you. " +
+                "All of this stays on your phone — nothing is uploaded or shared.")
             .setPositiveButton("Continue") { _, _ -> requestPerms() }
             .setNegativeButton("Not now", null)
             .show()

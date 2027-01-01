@@ -259,9 +259,10 @@ class MonitorService : Service() {
             .putExtra(com.example.multitool.ui.LocateActivity.EXTRA_KIND, device.kind.name)
         var flags = PendingIntent.FLAG_UPDATE_CURRENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags = flags or PendingIntent.FLAG_IMMUTABLE
-        return androidx.core.app.TaskStackBuilder.create(this)
-            .addNextIntentWithParentStack(i)
-            .getPendingIntent(("loc" + device.id).hashCode(), flags)!!
+        val tsb = androidx.core.app.TaskStackBuilder.create(this).addNextIntentWithParentStack(i)
+        // Make the synthesized parent land on the Nearby list, not the bare tile home.
+        tsb.editIntentAt(0)?.putExtra("open_nearby", true)
+        return tsb.getPendingIntent(("loc" + device.id).hashCode(), flags)!!
     }
 
     private fun minePending(id: String): PendingIntent {
