@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.example.multitool.R
+import com.example.multitool.scan.Anchor
 import com.example.multitool.scan.Estimate
 import com.example.multitool.scan.Reading
 import kotlin.math.min
@@ -28,6 +29,8 @@ class RoomMapView @JvmOverloads constructor(
     private var estimate: Estimate? = null
     private var heat: Bitmap? = null
     private var you: Pair<Double, Double>? = null
+    private var guess: Estimate? = null
+    private var anchors: List<Anchor> = emptyList()
 
     private val room = RectF()
     private var scale = 1f
@@ -49,6 +52,7 @@ class RoomMapView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 2 * dp
     }
+    private val guessRing = Paint(ring).apply { color = youPaint.color; strokeWidth = dp }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.LTGRAY
@@ -63,8 +67,14 @@ class RoomMapView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun show(you: Pair<Double, Double>?, readings: List<Reading>, estimate: Estimate?) {
+    /** [you] is a spot the user tapped; [guess] is the phone's own estimate from the anchors. */
+    fun show(
+        you: Pair<Double, Double>?, guess: Estimate?, anchors: List<Anchor>,
+        readings: List<Reading>, estimate: Estimate?
+    ) {
         this.you = you
+        this.guess = guess
+        this.anchors = anchors
         this.readings = readings
         if (estimate !== this.estimate) {
             this.estimate = estimate
@@ -114,6 +124,21 @@ class RoomMapView @JvmOverloads constructor(
             val a = 7 * dp
             canvas.drawLine(sx(it.x) - a, sy(it.y), sx(it.x) + a, sy(it.y), ring)
             canvas.drawLine(sx(it.x), sy(it.y) - a, sx(it.x), sy(it.y) + a, ring)
+        }
+        for (a in anchors) {
+            val s = 5 * dp
+            canvas.drawRect(sx(a.x) - s, sy(a.y) - s, sx(a.x) + s, sy(a.y) + s, guessRing)
+            val label = if (a.label.length > 14) a.label.take(13) + "…" else a.label
+            val half = text.measureText(label) / 2
+            val cx = sx(a.x).coerceIn(half, maxOf(half, width - half))
+            canvas.drawText(label, cx, sy(a.y) + s + 13 * dp, text)
+        }
+        if (you == null) guess?.let {
+            canvas.save()
+            canvas.clipRect(room)
+            canvas.drawCircle(sx(it.x), sy(it.y), it.radius.toFloat() * scale, guessRing)
+            canvas.restore()
+            canvas.drawCircle(sx(it.x), sy(it.y), 5 * dp, youPaint)
         }
         you?.let { canvas.drawCircle(sx(it.first), sy(it.second), 7 * dp, youPaint) }
     }

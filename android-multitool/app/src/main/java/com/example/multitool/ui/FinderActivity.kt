@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.example.multitool.R
+import com.example.multitool.scan.Anchor
 import com.example.multitool.scan.DeviceScanner
 import com.example.multitool.scan.Estimate
 import com.example.multitool.scan.PositionEstimator
@@ -21,14 +22,17 @@ import com.example.multitool.scan.SeenDevice
 import com.example.multitool.scan.whyCantSearch
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /**
- * Walking finder: take Bluetooth signal readings from several spots in a room and see
- * the area the chosen device is probably in, narrowing as you walk closer.
+ * Walking finder for a lost Bluetooth device: take signal readings from several spots in
+ * a room and see the area it is probably in, narrowing as you walk closer.
  *
- * The phone can't know its own position indoors, so you tap where you're standing.
- * Readings live only in memory and are gone when this screen closes.
+ * GPS is too coarse indoors, so the phone learns where it is from fixed Bluetooth or
+ * Wi-Fi devices you tag once; you can always tap your spot instead. Tagged devices are
+ * saved with the room. Readings of the lost device are never saved.
  */
 class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
 
@@ -43,11 +47,19 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
     private var targetId = ""
     private var roomW = 60.0
     private var roomL = 120.0
-    private var you: Pair<Double, Double>? = null
+    private var you: Pair<Double, Double>? = null      // tapped by the user; beats the guess
+    private var youSinceMs = 0L
+    private var guess: Estimate? = null                // from tagged devices
+    private val anchors = mutableListOf<Anchor>()
+
+    private class Heard(val label: String, val wifi: Boolean, var rssi: Double, var atMs: Long)
+    private val heard = HashMap<String, Heard>()
+    private var lastWifiPokeMs = 0L
     private val readings = mutableListOf<Reading>()
     private var estimate: Estimate? = null
 
     private var sampling = false
+    private var sampleSpot: Pair<Double, Double>? = null
     private val samples = mutableListOf<Int>()
     private var lastHeardMs = 0L
     private var lastRearmMs = 0L
@@ -82,7 +94,12 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
         roomW = prefs.getFloat("width", 60f).toDouble()
         roomL = prefs.getFloat("length", 120f).toDouble()
         map.setRoom(roomW, roomL)
-        map.onStand = { x, y -> you = x to y; render() }
+        loadAnchors()
+        map.onStand = { x, y ->
+            you = x to y
+            youSinceMs = SystemClock.elapsedRealtime()
+            render()
+        }
 
         take.setOnClickListener { startReading() }
         undo.setOnClickListener {
@@ -90,6 +107,8 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
             recompute()
         }
         findViewById<MaterialButton>(R.id.btnRoom).setOnClickListener { if (!sampling) roomDialog() }
+
+        findViewById<MaterialButton>(R.id.btnTag).setOnClickListener { if (!sampling) tagDialog() }
 
         scanner = DeviceScanner(this).also { it.setListener(this) }
         render()
@@ -109,15 +128,25 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
             samples.clear()
         }
         scanner.stopBle()
+        scanner.stopWifi()
         render()
     }
 
     override fun onUpdate(device: SeenDevice) {
-        if (device.id != targetId) return
         val rssi = device.rssi
         runOnUiThread {
-            lastHeardMs = SystemClock.elapsedRealtime()
-            if (sampling) samples.add(rssi)
+            val now = SystemClock.elapsedRealtime()
+            if (device.id == targetId) {
+                lastHeardMs = now
+                if (sampling) samples.add(rssi)
+            } else {
+                val wifi = device.kind == SeenDevice.Kind.WIFI
+                val h = heard[device.id]
+                // Smooth Bluetooth, which streams. Wi-Fi arrives every 30 s, so use it as is.
+                if (h == null || wifi || now - h.atMs > BLE_FRESH_MS)
+                    heard[device.id] = Heard(device.label, wifi, rssi.toDouble(), now)
+                else { h.rssi += 0.3 * (rssi - h.rssi); h.atMs = now }
+            }
         }
     }
 
@@ -128,6 +157,13 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
         } else {
             scanner.startBle(lowLatency = true)   // does nothing if already running
             val now = SystemClock.elapsedRealtime()
+            if (whyCantSearch(SeenDevice.Kind.WIFI) == null) {
+                scanner.startWifi()
+                if (now - lastWifiPokeMs > 31_000) {      // Android allows 4 scans per 2 minutes
+                    lastWifiPokeMs = now
+                    scanner.pokeWifi()
+                }
+            }
             if (lastRearmMs == 0L) lastRearmMs = now
             // Android can silently throttle a scan; restart it, but rarely enough not to cause that.
             if (!sampling && now - lastHeardMs > 15_000 && now - lastRearmMs > 25_000) {
@@ -136,12 +172,27 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
                 scanner.startBle(lowLatency = true)
             }
         }
-        if (!sampling) render()
+        if (!sampling) {
+            guess = PositionEstimator.locateSelf(anchors, freshSignals(), roomW, roomL)
+            render()
+        }
     }
 
+    private fun freshSignals(): Map<String, Double> {
+        val now = SystemClock.elapsedRealtime()
+        return heard.filterValues { now - it.atMs < if (it.wifi) WIFI_FRESH_MS else BLE_FRESH_MS }
+            .mapValues { it.value.rssi }
+    }
+
+    /** Where the user is: their tap, else the tagged-device estimate if it's good enough. */
+    private fun spot(): Pair<Double, Double>? =
+        you ?: guess?.takeIf { it.radius <= MAX_GUESS_RADIUS_M }?.let { it.x to it.y }
+
     private fun startReading() {
-        if (sampling || you == null || whyCantSearch(SeenDevice.Kind.BLE) != null) return
+        val here = spot()
+        if (sampling || here == null || whyCantSearch(SeenDevice.Kind.BLE) != null) return
         sampling = true
+        sampleSpot = here
         samples.clear()
         render()
         handler.postDelayed(finishSampling, SAMPLE_MS)
@@ -149,7 +200,7 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private fun endReading() {
         sampling = false
-        val spot = you
+        val spot = sampleSpot
         if (spot == null || samples.size < MIN_SAMPLES) {
             render()
             detail.text = "Too little signal here to use. Hold still and try again, or try another spot."
@@ -159,6 +210,7 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
         }
         // Median: one reflected spike shouldn't move the result.
         readings.add(Reading(spot.first, spot.second, samples.sorted()[samples.size / 2].toDouble()))
+        you = null          // they'll move next; an old tap must not label the next reading
         recompute()
     }
 
@@ -169,9 +221,9 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private fun render() {
         map.isEnabled = !sampling
-        map.show(you, readings.toList(), estimate)
+        map.show(if (sampling) sampleSpot else you, guess, anchors.toList(), readings.toList(), estimate)
         val blocked = whyCantSearch(SeenDevice.Kind.BLE)
-        take.isEnabled = !sampling && you != null && blocked == null
+        take.isEnabled = !sampling && spot() != null && blocked == null
         undo.isEnabled = !sampling && readings.isNotEmpty()
         take.text = if (sampling) "Hold still…" else "Take reading here"
 
@@ -185,12 +237,18 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
         detail.text = when {
             blocked != null -> ""
             sampling -> "Stay where you are for 5 seconds."
-            you == null -> "Tap the map where you're standing."
+            spot() == null -> when {
+                anchors.size < PositionEstimator.MIN_READINGS ->
+                    "Tap the map where you're standing. Tag 3 fixed devices and it can do this for you."
+                else -> "Not sure where you are. Pause for 30 seconds, or tap your spot on the map."
+            }
             !heardRecently() -> "Can't hear the device right now. Move, or go back and pick it again."
             e == null && readings.size >= PositionEstimator.MIN_READINGS ->
                 "Those spots are too close together. Move at least a few steps and measure again."
             e == null -> "Measure from spread-out spots, not in one straight line."
-            e.radius > 8 -> "Walk toward the cross, tap your new spot and measure again."
+            e.radius > 8 -> if (anchors.size >= PositionEstimator.MIN_READINGS)
+                "Walk toward the cross, pause, check your dot and measure again."
+            else "Walk toward the cross, tap your new spot and measure again."
             else -> "Close. Take a few more readings around the cross, then look."
         }
     }
@@ -201,6 +259,66 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
     private fun say(text: String, color: Int) {
         status.text = text
         status.setTextColor(ContextCompat.getColor(this, color))
+    }
+
+    /** Tag a fixed device the user is standing next to, at the spot they tapped. */
+    private fun tagDialog() {
+        val here = you
+        val builder = MaterialAlertDialogBuilder(this).setTitle("Tag a fixed device")
+        if (anchors.isNotEmpty()) builder.setNeutralButton("Clear tags") { _, _ ->
+            anchors.clear()
+            saveAnchors()
+            guess = null
+            render()
+        }
+        // Only signals measured since they tapped: older ones came from somewhere else.
+        val near = heard.entries
+            .filter { e -> here != null && e.value.atMs > youSinceMs && anchors.none { it.id == e.key } }
+            .sortedByDescending { it.value.rssi }
+            .take(8)
+        if (here == null || near.isEmpty()) {
+            builder.setMessage(
+                if (here == null)
+                    "Stand next to something that stays put, like a router, TV or speaker. " +
+                        "Tap your spot on the map, then tap Tag again."
+                else "Nothing heard at this spot yet. Wait here and tap Tag again. Wi-Fi can take 30 seconds."
+            ).setPositiveButton("OK", null).show()
+            return
+        }
+        val names = near.map { (id, h) ->
+            val name = if (h.label.startsWith("(")) "Unnamed …${id.takeLast(5)}" else h.label
+            "$name · ${if (h.wifi) "Wi-Fi" else "Bluetooth"}"
+        }
+        builder.setTitle("Which one are you next to? Strongest first")
+            .setItems(names.toTypedArray()) { _, i ->
+                val (id, h) = near[i]
+                anchors.add(Anchor(id, names[i].substringBeforeLast(" · "), h.wifi, here.first, here.second, h.rssi))
+                saveAnchors()
+                you = null
+                render()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveAnchors() {
+        val json = JSONArray()
+        anchors.forEach {
+            json.put(JSONObject().put("id", it.id).put("label", it.label).put("wifi", it.wifi)
+                .put("x", it.x).put("y", it.y).put("near", it.near))
+        }
+        getSharedPreferences("finder", MODE_PRIVATE).edit().putString("anchors", json.toString()).apply()
+    }
+
+    private fun loadAnchors() {
+        val saved = getSharedPreferences("finder", MODE_PRIVATE).getString("anchors", null) ?: return
+        runCatching {
+            val json = JSONArray(saved)
+            for (i in 0 until json.length()) json.getJSONObject(i).let {
+                anchors.add(Anchor(it.getString("id"), it.getString("label"), it.getBoolean("wifi"),
+                    it.getDouble("x"), it.getDouble("y"), it.getDouble("near")))
+            }
+        }
     }
 
     private fun roomDialog() {
@@ -242,6 +360,9 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
                 map.setRoom(roomW, roomL)
                 you = null               // old spots don't mean anything in a different room
                 readings.clear()
+                anchors.clear()
+                saveAnchors()
+                guess = null
                 recompute()
             }
             dialog.dismiss()
@@ -251,6 +372,9 @@ class FinderActivity : AppCompatActivity(), DeviceScanner.Listener {
     private companion object {
         const val SAMPLE_MS = 5_000L
         const val MIN_SAMPLES = 3
+        const val BLE_FRESH_MS = 6_000L
+        const val WIFI_FRESH_MS = 35_000L
+        const val MAX_GUESS_RADIUS_M = 15.0
         val ROOM_M = 3..300
     }
 }

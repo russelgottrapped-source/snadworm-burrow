@@ -84,4 +84,49 @@ class PositionEstimatorTest {
         assertTrue(med[2] < med[1])
         assertTrue("circle should usually contain the target", covered > 300 * 0.65)
     }
+
+    /** SIMULATED lost headphones: the phone works out its own spots from tagged devices. */
+    @Test fun taggedDevicesCanStandInForTapping() {
+        for ((rw, rl) in listOf(10.0 to 12.0, 60.0 to 120.0)) for (count in listOf(3, 6)) {
+            val rnd = Random(11)
+            val places = listOf(0.1 to 0.1, 0.9 to 0.2, 0.3 to 0.9, 0.9 to 0.8, 0.1 to 0.55, 0.55 to 0.5)
+            val self = mutableListOf<Double>()
+            val target = mutableListOf<Double>()
+            repeat(100) {
+                val power = places.map { -50 + rnd.nextGaussian() * 8 }   // each transmits differently
+                val anchors = places.take(count).mapIndexed { i, (fx, fy) ->
+                    Anchor("$i", "$i", false, fx * rw, fy * rl, power[i] + rnd.nextGaussian() * 2)
+                }
+                val tx = rnd.nextDouble() * rw
+                val ty = rnd.nextDouble() * rl
+                fun measureFrom(x0: Double, y0: Double): Reading {
+                    val x = x0.coerceIn(0.0, rw)
+                    val y = y0.coerceIn(0.0, rl)
+                    val heard = anchors.mapIndexed { i, a ->
+                        a.id to signal(a.x, a.y, x, y, power[i]) + rnd.nextGaussian() * 6
+                    }.toMap()
+                    val me = PositionEstimator.locateSelf(anchors, heard, rw, rl)!!
+                    self.add(hypot(me.x - x, me.y - y))
+                    return Reading(me.x, me.y, signal(tx, ty, x, y) + rnd.nextGaussian() * 6)
+                }
+                val got = mutableListOf<Reading>()
+                listOf(0.15 to 0.15, 0.85 to 0.35, 0.2 to 0.65, 0.8 to 0.9)
+                    .forEach { (a, b) -> got.add(measureFrom(a * rw, b * rl)) }
+                var e = PositionEstimator.estimate(got, rw, rl) ?: return@repeat
+                for (step in listOf(rl / 12, rl / 30)) {
+                    val (cx, cy) = e.x to e.y
+                    listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)
+                        .forEach { (a, b) -> got.add(measureFrom(cx + a * step, cy + b * step)) }
+                    e = PositionEstimator.estimate(got, rw, rl) ?: e
+                }
+                target.add(hypot(e.x - tx, e.y - ty))
+            }
+            val selfMed = self.sorted()[self.size / 2]
+            val targetMed = target.sorted()[target.size / 2]
+            println("SIMULATED %.0fx%.0f m, %d tagged: own spot %.1f m, lost device %.1f m (median)"
+                .format(rw, rl, count, selfMed, targetMed))
+            assertTrue(selfMed < rl / 4)
+            assertTrue(targetMed < rl / 4)
+        }
+    }
 }

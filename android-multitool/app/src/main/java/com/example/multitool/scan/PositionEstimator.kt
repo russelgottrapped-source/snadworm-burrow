@@ -19,6 +19,15 @@ class Estimate(
 )
 
 /**
+ * A fixed device whose place on the map is known. [near] is its signal measured while
+ * standing next to it, which cancels out how strong each device happens to transmit.
+ */
+data class Anchor(
+    val id: String, val label: String, val wifi: Boolean,
+    val x: Double, val y: Double, val near: Double
+)
+
+/**
  * Multi-point location from signal strength. Each reading gives a fuzzy distance, and
  * the fuzz is large (bodies, seats and reflections), so instead of intersecting exact
  * circles this scores every spot in the room and reports how sure it is.
@@ -33,10 +42,25 @@ object PositionEstimator {
     private const val EXPONENT = 3.0
     private const val POWER_AT_1M = -59.0    // typical phone/tag level at 1 m
     private const val POWER_SD = 8.0         // ...which varies a lot by device
+    private const val ANCHOR_POWER_SD = 3.0  // small: each anchor was measured up close
     private const val NOISE_SD = 6.0         // indoor scatter per spot
     private const val SAME_SPOT_M = 1.5      // closer than this is one spot, not new evidence
 
-    fun estimate(readings: List<Reading>, width: Double, length: Double): Estimate? {
+    /**
+     * Where *this phone* is, from the live signal of tagged fixed devices: the same math
+     * the other way round. [heard] maps anchor id to its current signal.
+     */
+    fun locateSelf(
+        anchors: List<Anchor>, heard: Map<String, Double>, width: Double, length: Double
+    ): Estimate? = estimate(
+        anchors.mapNotNull { a ->
+            heard[a.id]?.let { Reading(a.x, a.y, POWER_AT_1M + (it - a.near)) }
+        }, width, length, ANCHOR_POWER_SD
+    )
+
+    fun estimate(
+        readings: List<Reading>, width: Double, length: Double, powerSd: Double = POWER_SD
+    ): Estimate? {
         val spots = merge(readings)
         if (spots.size < MIN_READINGS || width <= 0 || length <= 0) return null
 
@@ -49,7 +73,7 @@ object PositionEstimator {
         val n = spots.size
         val noiseVar = NOISE_SD * NOISE_SD
         // Weight of the shared (unknown power) error once it is integrated out.
-        val shared = POWER_SD * POWER_SD / (noiseVar + n * POWER_SD * POWER_SD)
+        val shared = powerSd * powerSd / (noiseVar + n * powerSd * powerSd)
         val score = DoubleArray(cols * rows)
         var best = 0
         for (r in 0 until rows) for (c in 0 until cols) {
