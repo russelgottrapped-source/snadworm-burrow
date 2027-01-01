@@ -50,6 +50,7 @@ class MonitorService : Service() {
     private lateinit var store: Store
     private val unknownIds = HashSet<String>()   // distinct unknown devices seen this session
     private val promoted = HashSet<String>()     // ids we've already raised a single alert for
+    private val seenAtThisRun = HashMap<String, Long>() // when each tracker first turned up THIS run
     private val follow = FollowDetector()
     private var loc: Location? = null            // freshest location (from our own updates)
 
@@ -141,6 +142,7 @@ class MonitorService : Service() {
 
     override fun onDestroy() {
         running = false
+        seenAtThisRun.clear()
         saveHandler.removeCallbacks(saveTick)
         scanner.stopBle()
         runCatching { (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.removeUpdates(locListener) }
@@ -221,8 +223,12 @@ class MonitorService : Service() {
             alertFollow(device)
         }
 
+        // "Been around a while" must count from when this tracker turned up during THIS watch
+        // run — not device.firstSeen, which is the all-time first save (so a tag you passed once
+        // last week would otherwise alert the instant the watch restarts).
+        val firstThisRun = seenAtThisRun.getOrPut(device.id) { System.currentTimeMillis() }
         val strong = device.rssi >= STRONG_RSSI
-        val persists = System.currentTimeMillis() - device.firstSeen >= PERSIST_MS
+        val persists = System.currentTimeMillis() - firstThisRun >= PERSIST_MS
         if ((strong || persists) && promoted.add(device.id)) alertOne(device)
     }
 
@@ -243,7 +249,7 @@ class MonitorService : Service() {
         val nm = NotificationManagerCompat.from(this)
         val gone = unknownIds.filter { scanner.nameOf(it) != null || scanner.isIgnored(it) }
         gone.forEach { id ->
-            unknownIds.remove(id); promoted.remove(id)
+            unknownIds.remove(id); promoted.remove(id); seenAtThisRun.remove(id)
             nm.cancel(id.hashCode()); nm.cancel(("follow" + id).hashCode())
         }
         updateSummary()
@@ -256,6 +262,7 @@ class MonitorService : Service() {
         store.setName(id, "My tracker")
         unknownIds.remove(id)
         promoted.remove(id)
+        seenAtThisRun.remove(id)
         val nm = NotificationManagerCompat.from(this)
         nm.cancel(id.hashCode())
         nm.cancel(("follow" + id).hashCode())
