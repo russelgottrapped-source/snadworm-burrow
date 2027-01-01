@@ -244,11 +244,16 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             deviceListView.addView(hint("No devices yet — tap Scan."))
         } else {
             val rows = buildDeviceRows(snap)
-            val shown = if (showAllDevices) rows else rows.take(maxRows)
-            shown.forEach { r -> deviceListView.addView(deviceRowView(r)) }
-            if (rows.size > maxRows) {
+            // Trackers are the reason to look, so always show all of them. Cap only the other
+            // devices, so a crowd of trackers (e.g. several Tiles) can't push your own gear
+            // behind "Show all".
+            val trackers = rows.filter { it.isTracker }
+            val others = rows.filter { !it.isTracker }
+            val shownOthers = if (showAllDevices) others else others.take(maxRows)
+            (trackers + shownOthers).forEach { r -> deviceListView.addView(deviceRowView(r)) }
+            if (others.size > maxRows) {
                 deviceListView.addView(listActionButton(
-                    if (showAllDevices) "Show fewer" else "Show all (${rows.size})") {
+                    if (showAllDevices) "Show fewer" else "Show all (${others.size} devices)") {
                     showAllDevices = !showAllDevices; renderDevices()
                 })
             }
