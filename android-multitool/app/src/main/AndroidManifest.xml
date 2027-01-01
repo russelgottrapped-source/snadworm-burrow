@@ -58,6 +58,14 @@
                 android:value=".ui.MainActivity" />
         </activity>
 
+        <!-- Handles rotation itself: readings are only in memory and must survive it. -->
+        <activity
+            android:name=".ui.FinderActivity"
+            android:exported="false"
+            android:label="Find on a room map"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:parentActivityName=".ui.LocateActivity" />
+
         <service
             android:name=".scan.MonitorService"
             android:exported="false"

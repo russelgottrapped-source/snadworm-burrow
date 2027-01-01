@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.example.multitool.R
 import com.example.multitool.scan.DeviceScanner
 import com.example.multitool.scan.SeenDevice
+import com.example.multitool.scan.whyCantSearch
 import kotlin.math.roundToInt
 
 /**
@@ -93,6 +94,17 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         meter = findViewById(R.id.meter)
         sparkline = findViewById(R.id.sparkline)
 
+        // Map finding needs streaming signal, so Bluetooth only: Android limits Wi-Fi scans.
+        findViewById<android.view.View>(R.id.btnMap).apply {
+            visibility = if (targetKind == SeenDevice.Kind.BLE) android.view.View.VISIBLE
+                         else android.view.View.GONE
+            setOnClickListener {
+                startActivity(android.content.Intent(this@LocateActivity, FinderActivity::class.java)
+                    .putExtra(EXTRA_ID, targetId)
+                    .putExtra(EXTRA_LABEL, label))
+            }
+        }
+
         scanner = DeviceScanner(this).also { it.setListener(this) }
     }
 
@@ -139,7 +151,7 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
     /** Age-out and precondition messaging; also self-heals the scan. */
     private fun tick() {
         sparkline.invalidate()   // keep the time-based line scrolling even with no new reading
-        val reason = whyCantSearch()
+        val reason = whyCantSearch(targetKind)
         if (reason != null) {
             scanner.stopBle()   // clear any stale scan so it restarts cleanly once fixed
             say(reason, R.color.warn)   // a precondition to fix, not a lost signal
@@ -219,29 +231,6 @@ class LocateActivity : AppCompatActivity(), DeviceScanner.Listener {
         rssi >= -70 -> "●●●○ good"
         rssi >= -85 -> "●●○○ weak"
         else -> "●○○○ far"
-    }
-
-    private fun whyCantSearch(): String? {
-        if (targetKind == SeenDevice.Kind.BLE) {
-            val mgr = getSystemService(android.content.Context.BLUETOOTH_SERVICE)
-                    as? android.bluetooth.BluetoothManager
-            if (mgr?.adapter?.isEnabled != true) return "Turn Bluetooth on to search"
-            val perm = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
-                android.Manifest.permission.BLUETOOTH_SCAN else android.Manifest.permission.ACCESS_FINE_LOCATION
-            if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                return "Grant the nearby-devices permission"
-        }
-        if (targetKind == SeenDevice.Kind.WIFI) {
-            val wm = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE)
-                    as? android.net.wifi.WifiManager
-            if (wm?.isWifiEnabled != true) return "Turn Wi-Fi on to search"
-        }
-        val lm = getSystemService(android.content.Context.LOCATION_SERVICE)
-                as? android.location.LocationManager
-        val locOn = lm != null && (lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
-                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER))
-        if (!locOn) return "Turn Location on to search"
-        return null
     }
 
     private fun styleStatusBar() {
