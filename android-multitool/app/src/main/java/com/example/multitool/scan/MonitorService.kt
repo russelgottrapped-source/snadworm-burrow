@@ -312,15 +312,17 @@ class MonitorService : Service() {
 
     private fun updateSummary() {
         val n = unknownIds.size
-        // 0 → nothing to summarise; 1 → the per-device alert already names it, so don't
-        // also pop a vaguer "1 tracker nearby". Summarise only when there are several.
-        if (n < 2) {
+        // The summary is the anchor for the notification GROUP. Cancelling it while children
+        // still exist makes Android dismiss every alert in the group — so only cancel it when
+        // there's nothing left. With a single child Android shows that child, not this summary,
+        // so "1 tracker nearby" won't actually surface as a duplicate.
+        if (n == 0) {
             NotificationManagerCompat.from(this).cancel(SUMMARY_ID)
             return
         }
         val note = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle("$n trackers nearby")
+            .setContentTitle(if (n == 1) "Possible tracker nearby" else "$n trackers nearby")
             .setContentText("Open the app to review them.")
             .setContentIntent(openAppPending())
             .setOnlyAlertOnce(true)   // update silently after the first
