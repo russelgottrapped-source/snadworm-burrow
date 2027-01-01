@@ -36,7 +36,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     private val seenThisScan = HashSet<String>() // ids seen during the current scan (for history)
     private var showAllDevices = false
     private var pendingWrite: android.nfc.NdefMessage? = null
-    private var resumeScanOnReturn = false      // re-start the scan when we come back to the app
+    private var lastSeenAnyMs = 0L              // last time ANY device reported (to spot a dead scan)
+    private var lastRearmMs = 0L                // last scan re-arm, to stay under Android's rate limit
+
+    companion object {
+        // Survives activity recreation (e.g. when a notification opens Locate on top and
+        // Android rebuilds this activity): remember to resume the scan on return.
+        @Volatile private var wantScanResume = false
+    }
 
     // Re-draw the device list a couple of times a second while scanning, so "last seen"
     // and signal update live instead of freezing until the next new device.
@@ -48,9 +55,46 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 // Re-scan Wi-Fi roughly every 30s (Android throttles it) so networks keep a
                 // fresh "last seen" instead of all going stale after the one startup scan.
                 if (++tickCount % 20 == 0) scanner.pokeWifi()
+                maybeRearm()
                 renderDevices(); refreshStatus()
                 uiHandler.postDelayed(this, 1500)
             }
+        }
+    }
+
+    // Re-register the BLE scan the instant Bluetooth comes back, so toggling it doesn't
+    // leave the scan dead (saying "scanning…" but finding nothing).
+    private var btReceiver: android.content.BroadcastReceiver? = null
+    private fun registerBtStateReceiver() {
+        if (btReceiver != null) return
+        val rx = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: Intent?) {
+                if (i?.action == android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED &&
+                    i.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1) ==
+                    android.bluetooth.BluetoothAdapter.STATE_ON && scanner.isScanning()) {
+                    scanner.stopBle(); scanner.startBle()
+                    lastRearmMs = System.currentTimeMillis()
+                    lastSeenAnyMs = System.currentTimeMillis()
+                }
+            }
+        }
+        btReceiver = rx
+        registerReceiver(rx, android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED))
+    }
+    private fun unregisterBtStateReceiver() {
+        btReceiver?.let { runCatching { unregisterReceiver(it) } }
+        btReceiver = null
+    }
+
+    /** If the BLE scan has gone silent for a while — Android throttled us for restarting
+     *  scans too often, or Bluetooth was toggled — re-arm it once (rate-limited so we don't
+     *  trip the throttle again). This recovers without the user having to Stop then Scan. */
+    private fun maybeRearm() {
+        val now = System.currentTimeMillis()
+        if (now - lastSeenAnyMs > 20_000 && now - lastRearmMs > 30_000 && btEnabled()) {
+            lastRearmMs = now
+            scanner.stopBle(); scanner.startBle()
+            scanner.pokeWifi()
         }
     }
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -275,13 +319,14 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 ap.lastSeen, stale = isStale(ap.lastSeen, SeenDevice.Kind.WIFI)
             )
         }
-        // Trackers first (they're the reason to look), then new, then most-recently-seen,
-        // then strongest — so what matters now sits above stale rows the watch saved hours ago.
+        // Trackers first (the reason to look), then new, then present-now above gone. Within a
+        // group, order by a STABLE key (id) rather than live signal/last-seen, so rows don't keep
+        // swapping places every second while scanning (which made it easy to tap the wrong one).
         return rows.sortedWith(
             compareByDescending<DevRow> { it.isTracker }
                 .thenByDescending { it.isNew }
-                .thenByDescending { it.lastSeen }
-                .thenByDescending { it.rssi }
+                .thenByDescending { !it.stale }
+                .thenBy { it.ids.firstOrNull() ?: "" }
         )
     }
 
@@ -333,6 +378,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
                 "Name as mine", "Rename" -> nameDeviceDialog(r)
                 "Forget (not mine)" -> {
                     r.ids.forEach { scanner.setName(it, ""); store.setName(it, "") }
+                    nudgeWatch()
                     renderDevices()
                 }
                 "Ignore" -> ignoreDevices(r)
@@ -354,6 +400,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim()
                 r.ids.forEach { scanner.setName(it, name); store.setName(it, name) }
+                nudgeWatch()
                 renderDevices(); refreshStatus()
             }
             .setNegativeButton("Cancel", null)
@@ -378,10 +425,12 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             .setItems(labels) { _, which ->
                 val id = ids[which]
                 scanner.unignore(id); store.removeIgnored(id)
+                nudgeWatch()
                 renderDevices(); refreshStatus()
             }
             .setNeutralButton("Restore all") { _, _ ->
                 ids.forEach { scanner.unignore(it); store.removeIgnored(it) }
+                nudgeWatch()
                 renderDevices(); refreshStatus()
             }
             .setNegativeButton("Close", null)
@@ -396,10 +445,20 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         })
     }
 
+    /** Tell a running background watch to re-read the allowlist/ignore-set, so a Name/Ignore/
+     *  Forget/Restore the user just made takes effect immediately (not only after a restart). */
+    private fun nudgeWatch() {
+        if (MonitorService.running) runCatching {
+            startService(Intent(this, MonitorService::class.java)
+                .setAction(MonitorService.ACTION_RESEED))
+        }
+    }
+
     private fun ignoreDevices(r: DevRow) {
         // Save the row's readable name so the ignored list can show it later.
         val friendly = r.title.removePrefix("★ ").removePrefix("BLE · ").removePrefix("Wi-Fi · ")
         r.ids.forEach { scanner.ignore(it); store.addIgnored(it, friendly) }
+        nudgeWatch()
         renderDevices(); refreshStatus()
         com.google.android.material.snackbar.Snackbar.make(
             findViewById(android.R.id.content),
@@ -407,6 +466,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
             com.google.android.material.snackbar.Snackbar.LENGTH_LONG
         ).setAction("Undo") {
             r.ids.forEach { scanner.unignore(it); store.removeIgnored(it) }
+            nudgeWatch()
             renderDevices(); refreshStatus()
         }.show()
     }
@@ -562,7 +622,8 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Permission needed to scan")
             .setMessage("Nearby scanning stays off until you allow the nearby-devices and Location " +
-                "permissions. You can turn them on in Settings.")
+                "permissions — and Location must be set to Precise (not Approximate). You can set " +
+                "these in Settings.")
             .setPositiveButton("Open settings") { _, _ ->
                 runCatching {
                     startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -762,7 +823,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     private fun toggleScan() {
         if (scanner.isScanning()) {
+            wantScanResume = false   // user stopped on purpose — don't auto-resume
             uiHandler.removeCallbacks(refreshTick)
+            unregisterBtStateReceiver()
             scanner.stopBle(); scanner.stopWifi()
             store.saveDevices(scanner.snapshot())
             store.appendScanSession(seenThisScan.size, newThisSession)
@@ -792,9 +855,12 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         newThisSession = 0
         newIds.clear()
         seenThisScan.clear()
+        lastSeenAnyMs = System.currentTimeMillis()
+        lastRearmMs = System.currentTimeMillis()
         reseedKnown()   // don't re-flag devices the background watch already logged
         scanner.startBle()
         scanner.startWifi()
+        registerBtStateReceiver()
         scanBtn.text = "Stop scan"
         if (announce) log("Scanning BT + Wi-Fi… tap Stop to end. Possible trackers are flagged ⚠.")
         refreshStatus()
@@ -825,6 +891,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
 
     override fun onUpdate(device: SeenDevice) {
         runOnUiThread {
+            lastSeenAnyMs = System.currentTimeMillis()   // scan is alive (for throttle recovery)
             seenThisScan.add(device.id)   // count everything seen this scan (for history)
             if (device.isNew) {
                 newThisSession++
@@ -846,8 +913,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     override fun onStop() {
         super.onStop()
         // Now we're actually leaving the app. Stop the scan, save it to History, and
-        // remember to resume it when the user comes back.
-        resumeScanOnReturn = scanner.isScanning()
+        // remember to resume it when the user comes back (flag is static so it survives
+        // this activity being recreated when a notification opens Locate on top).
+        wantScanResume = scanner.isScanning()
+        unregisterBtStateReceiver()
         if (scanner.isScanning()) {
             scanner.stopBle(); scanner.stopWifi()
             store.appendScanSession(seenThisScan.size, newThisSession)
@@ -868,9 +937,10 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         super.onResume()
         NfcReader.enableForeground(this)
         reseedKnown()
-        // Pick the scan back up if we stopped it only because the user stepped away.
-        if (resumeScanOnReturn) {
-            resumeScanOnReturn = false
+        // Pick the scan back up if we stopped it only because the user stepped away
+        // (e.g. tapped a notification that opened Locate). Survives recreation.
+        if (wantScanResume) {
+            wantScanResume = false
             if (canScanNow()) startScanning(announce = false)
             else log("Scan stopped — turn Bluetooth and Location back on to resume.")
         } else if (scanner.isScanning()) {

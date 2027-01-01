@@ -21,6 +21,21 @@
         <item name="android:statusBarColor">@color/bg_black</item>
         <item name="android:navigationBarColor">@color/bg_black</item>
         <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
+
+        <!-- Dialogs match the app instead of a plain grey box. -->
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Multitool.Dialog</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.Multitool.Dialog</item>
+    </style>
+
+    <!-- Dark, on-brand alert dialogs. -->
+    <style name="ThemeOverlay.Multitool.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/surface_variant</item>
+        <item name="android:colorBackground">@color/surface_variant</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorPrimary">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
     </style>
 
     <!-- Tile on the home grid: raised surface, hairline outline, tappable. -->

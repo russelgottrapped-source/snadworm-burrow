@@ -40,6 +40,7 @@ class MonitorService : Service() {
         private const val STRONG_RSSI = -65          // physically very close
         private const val PERSIST_MS = 3 * 60_000L   // still around after a few minutes
         const val ACTION_MARK_MINE = "com.example.multitool.MARK_MINE"
+        const val ACTION_RESEED = "com.example.multitool.RESEED"
         const val EXTRA_ID = "id"
         @Volatile var running = false
     }
@@ -102,6 +103,13 @@ class MonitorService : Service() {
             intent.getStringExtra(EXTRA_ID)?.let { id -> markMine(id) }
             // Marking a tag as mine must never (re)start the watch. If it's off, just
             // save the tag and stay off.
+            if (!running) { stopSelf(); return START_NOT_STICKY }
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_RESEED) {
+            // The user named/ignored/forgot a device in the app — refresh our allowlist and
+            // ignore-set from storage so we stop (or start) alarming on it right away.
+            reseedFromStore()
             if (!running) { stopSelf(); return START_NOT_STICKY }
             return START_STICKY
         }
@@ -226,6 +234,20 @@ class MonitorService : Service() {
         return if (ageOk && accOk) l else null
     }
 
+    /** Re-read the allowlist + ignore-set from storage and clear alerts for anything now
+     *  named or ignored, so a change made in the app takes effect without restarting the watch. */
+    private fun reseedFromStore() {
+        scanner.resetNamed(store.loadNamed())
+        scanner.resetIgnored(store.loadIgnored())
+        val nm = NotificationManagerCompat.from(this)
+        val gone = unknownIds.filter { scanner.nameOf(it) != null || scanner.isIgnored(it) }
+        gone.forEach { id ->
+            unknownIds.remove(id); promoted.remove(id)
+            nm.cancel(id.hashCode()); nm.cancel(("follow" + id).hashCode())
+        }
+        updateSummary()
+    }
+
     /** Add this tag to your own-devices allowlist (from the "That's mine" notification
      *  action) so the watch stops alarming on it, and clear its live alerts. */
     private fun markMine(id: String) {
@@ -273,6 +295,14 @@ class MonitorService : Service() {
         return PendingIntent.getService(this, ("mine" + id).hashCode(), i, flags)
     }
 
+    /** Plain signal strength, to match the rest of the app (no raw dBm in alerts). */
+    private fun signalWords(rssi: Int): String = when {
+        rssi >= -55 -> "very close"
+        rssi >= -70 -> "close"
+        rssi >= -85 -> "nearby"
+        else -> "far"
+    }
+
     private fun alertFollow(device: SeenDevice) {
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
@@ -310,7 +340,7 @@ class MonitorService : Service() {
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Possible tracker $why")
-            .setContentText("${device.label} · ${device.id} · ${device.rssi} dBm")
+            .setContentText("${device.label} · ${signalWords(device.rssi)}")
             .setContentIntent(openLocatePending(device))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
