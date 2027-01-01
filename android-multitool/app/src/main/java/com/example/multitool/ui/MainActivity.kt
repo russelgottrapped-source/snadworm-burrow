@@ -367,6 +367,7 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
         // Show a name or vendor, not a raw address, so you can tell what you ignored.
         val labels = ids.map { id ->
             scanner.nameOf(id)
+                ?: store.ignoredLabel(id)   // the name it had when you ignored it
                 ?: com.example.multitool.scan.Vendors.describe(id)?.let { "$it · …${id.takeLast(8)}" }
                 ?: "…${id.takeLast(8)}"
         }.toTypedArray()
@@ -396,7 +397,9 @@ class MainActivity : AppCompatActivity(), DeviceScanner.Listener {
     }
 
     private fun ignoreDevices(r: DevRow) {
-        r.ids.forEach { scanner.ignore(it); store.addIgnored(it) }
+        // Save the row's readable name so the ignored list can show it later.
+        val friendly = r.title.removePrefix("★ ").removePrefix("BLE · ").removePrefix("Wi-Fi · ")
+        r.ids.forEach { scanner.ignore(it); store.addIgnored(it, friendly) }
         renderDevices(); refreshStatus()
         com.google.android.material.snackbar.Snackbar.make(
             findViewById(android.R.id.content),

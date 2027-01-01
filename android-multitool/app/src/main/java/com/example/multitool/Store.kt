@@ -128,14 +128,28 @@ class Store(context: Context) {
         return (0 until arr.length()).map { arr.getString(it) }.toSet()
     }
 
-    fun addIgnored(id: String) {
+    fun addIgnored(id: String, label: String = "") {
         val set = loadIgnored().toMutableSet()
         if (set.add(id)) prefs.edit().putString("ignored", JSONArray(set.toList()).toString()).apply()
+        // Remember what it was called, so the ignored list can show a name, not a raw MAC
+        // (an ignored device is dropped from the main device store, so its label would be lost).
+        if (label.isNotBlank()) {
+            val o = JSONObject(prefs.getString("ignoredLabels", "{}"))
+            o.put(id, label)
+            prefs.edit().putString("ignoredLabels", o.toString()).apply()
+        }
+    }
+
+    fun ignoredLabel(id: String): String? {
+        val o = JSONObject(prefs.getString("ignoredLabels", "{}"))
+        return if (o.has(id)) o.getString(id) else null
     }
 
     fun removeIgnored(id: String) {
         val set = loadIgnored().toMutableSet()
         if (set.remove(id)) prefs.edit().putString("ignored", JSONArray(set.toList()).toString()).apply()
+        val o = JSONObject(prefs.getString("ignoredLabels", "{}"))
+        if (o.has(id)) { o.remove(id); prefs.edit().putString("ignoredLabels", o.toString()).apply() }
     }
 
     // ---- Scan session history ----
